@@ -3,6 +3,8 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuthStore } from '@/stores/auth.store';
+import { useSchoolStore } from '@/stores/school.store';
+import { useActiveTenant } from '@/hooks/useActiveTenant';
 import { cn, getInitials, formatRole } from '@/lib/utils';
 import {
   Bell,
@@ -14,6 +16,7 @@ import {
   Moon,
   Sun,
   HelpCircle,
+  Building2,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useTour } from '@/hooks/useTour';
@@ -21,6 +24,8 @@ import { useTour } from '@/hooks/useTour';
 export default function Header() {
   const router = useRouter();
   const { user, logout } = useAuthStore();
+  const { schools, selectedSchoolId, selectSchool } = useSchoolStore();
+  const { isModuleEnabled } = useActiveTenant();
   const { startTour } = useTour();
 
   const [showUserMenu, setShowUserMenu] = useState(false);
@@ -66,6 +71,31 @@ export default function Header() {
 
         {/* Right Section */}
         <div className="flex items-center gap-3">
+          {/* Super Admin School Scope Switcher */}
+          {user?.role === 'SUPER_ADMIN' && (
+            <div className="hidden sm:flex items-center gap-2 bg-muted/60 border rounded-lg px-2.5 py-1.5">
+              <Building2 className="w-4 h-4 text-primary flex-shrink-0" />
+              <select
+                aria-label="Select school"
+                value={selectedSchoolId || ''}
+                onChange={(e) => selectSchool(e.target.value || null)}
+                className="bg-transparent text-xs font-medium focus:outline-none max-w-[220px] truncate"
+              >
+                <option value="">All Schools (Platform)</option>
+                {schools.map((school) => (
+                  <option key={school.id} value={school.id}>
+                    {school.name} ({school.code})
+                  </option>
+                ))}
+              </select>
+              {selectedSchoolId && (
+                <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">
+                  Read-Only
+                </span>
+              )}
+            </div>
+          )}
+
           {/* Theme Toggle */}
           <button
             onClick={toggleTheme}
@@ -202,16 +232,18 @@ export default function Header() {
                       <User className="w-4 h-4" />
                       My Profile
                     </button>
-                    <button
-                      onClick={() => {
-                        setShowUserMenu(false);
-                        router.push('/dashboard/settings');
-                      }}
-                      className="w-full flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-muted transition-colors text-sm"
-                    >
-                      <Settings className="w-4 h-4" />
-                      Settings
-                    </button>
+                    {user?.role !== 'TEACHER' && isModuleEnabled('settings') && (
+                      <button
+                        onClick={() => {
+                          setShowUserMenu(false);
+                          router.push('/dashboard/settings');
+                        }}
+                        className="w-full flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-muted transition-colors text-sm"
+                      >
+                        <Settings className="w-4 h-4" />
+                        Settings
+                      </button>
+                    )}
                   </div>
                   <div className="p-2 border-t">
                     <button

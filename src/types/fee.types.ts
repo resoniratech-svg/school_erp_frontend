@@ -3,6 +3,7 @@ export type FeeCategory = 'Tuition' | 'Transport' | 'Hostel' | 'Examination' | '
 
 export interface FeeStructure {
     id: string;
+    tenantId?: string;
     classId: string;
     className: string;
     academicYear: string;
@@ -16,6 +17,7 @@ export interface FeeStructure {
 
 export interface ClassFeeSummary {
     classId: string;
+    tenantId?: string;
     className: string;
     totalStudents: number;
     collectedCount: number;
@@ -27,6 +29,7 @@ export interface ClassFeeSummary {
 
 export interface StudentFeeStatus {
     studentId: string;
+    tenantId?: string;
     studentName: string;
     admissionNumber: string;
     rollNo: string;

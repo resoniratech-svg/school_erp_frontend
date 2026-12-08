@@ -26,11 +26,15 @@ import { toast } from 'sonner';
 import { teacherService } from '@/services/teacher.service';
 import { TeacherDocument } from '@/types/teacher.types';
 import { useIsSuperAdmin } from '@/stores/auth.store';
+import { useTeacherStore, TEACHER_CLASS_OPTIONS } from '@/stores/teacher.store';
 
 const teacherSchema = z.object({
     firstName: z.string().min(2, 'First name is required'),
     lastName: z.string().min(2, 'Last name is required'),
     email: z.string().email('Invalid email address'),
+    assignedClass: z.string().min(1, 'Class is required'),
+    password: z.string().min(6, 'Password must be at least 6 characters'),
+    confirmPassword: z.string().min(6, 'Please confirm password'),
     phone: z.string().min(10, 'Phone number must be at least 10 digits'),
     gender: z.string().min(1, 'Gender is required'),
     dateOfBirth: z.date({ required_error: 'Date of birth is required' }),
@@ -40,6 +44,9 @@ const teacherSchema = z.object({
     designation: z.string().min(2, 'Designation is required'),
     department: z.string().min(2, 'Department is required'),
     address: z.string().min(5, 'Address is required'),
+}).refine((data) => data.password === data.confirmPassword, {
+    message: 'Passwords do not match',
+    path: ['confirmPassword'],
 });
 
 type TeacherFormValues = z.infer<typeof teacherSchema>;
@@ -64,6 +71,9 @@ export default function AddTeacherPage() {
             firstName: '',
             lastName: '',
             email: '',
+            assignedClass: '',
+            password: '',
+            confirmPassword: '',
             phone: '',
             specialization: '',
             qualification: '',
@@ -96,10 +106,10 @@ export default function AddTeacherPage() {
                 size: `${(file.size / 1024 / 1024).toFixed(2)} MB`,
             }));
 
-            // Call service to create teacher (we'll need to update the service to handle this)
-            await teacherService.createTeacher({
-                ...data,
-                status: 'ACTIVE',
+            const { confirmPassword: _, ...teacherData } = data;
+            const teacherPayload = {
+                ...teacherData,
+                status: 'ACTIVE' as const,
                 joinDate: data.joiningDate.toISOString(), // Map joiningDate to joinDate
                 qualifications: [
                     {
@@ -111,7 +121,10 @@ export default function AddTeacherPage() {
                     }
                 ],
                 documents: mockDocuments
-            });
+            };
+
+            useTeacherStore.getState().addTeacher(teacherPayload);
+            await teacherService.createTeacher(teacherPayload);
 
             toast.success('Teacher added successfully');
             router.push('/dashboard/teachers');
@@ -162,6 +175,36 @@ export default function AddTeacherPage() {
                                     <Input id="email" type="email" placeholder="john.doe@school.edu" {...form.register('email')} />
                                     {form.formState.errors.email && (
                                         <p className="text-sm text-red-500">{form.formState.errors.email.message}</p>
+                                    )}
+                                </div>
+                                <div className="space-y-2">
+                                    <Label htmlFor="assignedClass">Assigned Class (Class 1–10)</Label>
+                                    <Select onValueChange={(value) => form.setValue('assignedClass', value)}>
+                                        <SelectTrigger id="assignedClass">
+                                            <SelectValue placeholder="Select class (1 to 10)" />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                            {TEACHER_CLASS_OPTIONS.map((cls) => (
+                                                <SelectItem key={cls} value={cls}>{cls}</SelectItem>
+                                            ))}
+                                        </SelectContent>
+                                    </Select>
+                                    {form.formState.errors.assignedClass && (
+                                        <p className="text-sm text-red-500">{form.formState.errors.assignedClass.message}</p>
+                                    )}
+                                </div>
+                                <div className="space-y-2">
+                                    <Label htmlFor="password">Password</Label>
+                                    <Input id="password" type="password" placeholder="Minimum 6 characters" {...form.register('password')} />
+                                    {form.formState.errors.password && (
+                                        <p className="text-sm text-red-500">{form.formState.errors.password.message}</p>
+                                    )}
+                                </div>
+                                <div className="space-y-2">
+                                    <Label htmlFor="confirmPassword">Confirm Password</Label>
+                                    <Input id="confirmPassword" type="password" placeholder="Re-enter password" {...form.register('confirmPassword')} />
+                                    {form.formState.errors.confirmPassword && (
+                                        <p className="text-sm text-red-500">{form.formState.errors.confirmPassword.message}</p>
                                     )}
                                 </div>
                                 <div className="space-y-2">

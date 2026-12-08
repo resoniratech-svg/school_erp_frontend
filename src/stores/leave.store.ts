@@ -1,122 +1,292 @@
 import { create } from 'zustand';
+import { persist, createJSONStorage } from 'zustand/middleware';
 import { CreateLeavePayload, Leave, LeaveRole } from '@/types/leave';
 import { leaveService } from '@/services/leave.service';
 import { toast } from 'sonner';
 
 interface LeaveState {
-    myLeaves: Leave[];
-    studentLeaves: Leave[];
-    teacherLeaves: Leave[];
-    selectedLeave: Leave | null;
-    isLoading: boolean;
-    isSubmitting: boolean;
+  myLeaves: Leave[];
+  studentLeaves: Leave[];
+  persistedStudentLeaves: Leave[];
+  persistedTeacherLeaves: Leave[];
+  teacherLeaves: Leave[];
+  selectedLeave: Leave | null;
+  isLoading: boolean;
+  isSubmitting: boolean;
 
-    // Actions
-    fetchMyLeaves: () => Promise<void>;
-    fetchStudentLeaves: () => Promise<void>;
-    fetchTeacherLeaves: () => Promise<void>;
-    setSelectedLeave: (leave: Leave | null) => void;
-    applyLeave: (payload: CreateLeavePayload, role: LeaveRole) => Promise<boolean>;
-    approveLeave: (leaveId: string) => Promise<void>;
-    rejectLeave: (leaveId: string, reason: string) => Promise<void>;
+  // Actions
+  fetchMyLeaves: () => Promise<void>;
+  fetchStudentLeaves: () => Promise<void>;
+  fetchTeacherLeaves: () => Promise<void>;
+  setSelectedLeave: (leave: Leave | null) => void;
+  applyLeave: (payload: CreateLeavePayload, role: LeaveRole) => Promise<boolean>;
+  approveLeave: (leaveId: string) => Promise<void>;
+  rejectLeave: (leaveId: string, reason: string) => Promise<void>;
 }
 
-export const useLeaveStore = create<LeaveState>((set, get) => ({
-    myLeaves: [],
-    studentLeaves: [],
-    teacherLeaves: [],
-    selectedLeave: null,
-    isLoading: false,
-    isSubmitting: false,
+export const useLeaveStore = create<LeaveState>()(
+  persist(
+    (set, get) => ({
+      myLeaves: [],
+      studentLeaves: [],
+      persistedStudentLeaves: [],
+      persistedTeacherLeaves: [],
+      teacherLeaves: [],
+      selectedLeave: null,
+      isLoading: false,
+      isSubmitting: false,
 
-    setSelectedLeave: (leave) => set({ selectedLeave: leave }),
+      setSelectedLeave: (leave) => set({ selectedLeave: leave }),
 
-    fetchMyLeaves: async () => {
+      fetchMyLeaves: async () => {
         set({ isLoading: true });
         try {
-            const data = await leaveService.getMyLeaves();
-            set({ myLeaves: data });
-        } catch (error) {
-            console.error('Failed to fetch leaves:', error);
-            toast.error('Failed to load your leave history');
+          const persisted = [
+            ...get().persistedTeacherLeaves,
+            ...get().persistedStudentLeaves,
+          ];
+          set({ myLeaves: persisted });
         } finally {
-            set({ isLoading: false });
+          set({ isLoading: false });
         }
-    },
+      },
 
-    fetchStudentLeaves: async () => {
+      fetchStudentLeaves: async () => {
         set({ isLoading: true });
         try {
-            const data = await leaveService.getLeavesByRole('STUDENT');
-            set({ studentLeaves: data });
-        } catch (error) {
-            toast.error('Failed to load student leaves');
+          const persisted = get().persistedStudentLeaves;
+          set({ studentLeaves: [...persisted] });
         } finally {
-            set({ isLoading: false });
+          set({ isLoading: false });
         }
-    },
+      },
 
-    fetchTeacherLeaves: async () => {
+      fetchTeacherLeaves: async () => {
         set({ isLoading: true });
         try {
-            const data = await leaveService.getLeavesByRole('TEACHER');
-            set({ teacherLeaves: data });
-        } catch (error) {
-            toast.error('Failed to load teacher leaves');
+          const persisted = get().persistedTeacherLeaves;
+          set({ teacherLeaves: [...persisted] });
         } finally {
-            set({ isLoading: false });
+          set({ isLoading: false });
         }
-    },
+      },
 
-    applyLeave: async (payload, role) => {
+      applyLeave: async (payload, role) => {
         set({ isSubmitting: true });
         try {
-            const newLeave = await leaveService.applyLeave(payload, role);
-            set(state => ({
-                myLeaves: [newLeave, ...state.myLeaves]
+          const now = new Date().toISOString();
+
+          if (role === 'STUDENT') {
+            const newLeave: Leave = {
+              id: `SLV-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              userId: payload.userId || payload.studentId || 'student',
+              userName: payload.studentName || payload.userName || 'Student',
+              role: 'STUDENT',
+              tenantId: payload.tenantId,
+              studentId: payload.studentId,
+              studentName: payload.studentName || payload.userName,
+              rollNo: payload.rollNo,
+              className: payload.className,
+              parentName: payload.parentName,
+              fromDate: payload.fromDate.toISOString(),
+              toDate: payload.toDate.toISOString(),
+              reason: payload.reason,
+              status: 'PENDING',
+              createdAt: now,
+              updatedAt: now,
+            };
+
+            set((state) => ({
+              persistedStudentLeaves: [newLeave, ...state.persistedStudentLeaves],
+              studentLeaves: [newLeave, ...state.persistedStudentLeaves],
+              myLeaves: [newLeave, ...state.myLeaves],
             }));
             toast.success('Leave application submitted successfully');
             return true;
+          }
+
+          if (role === 'TEACHER') {
+            const newLeave: Leave = {
+              id: `TLV-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              userId: payload.userId || 'teacher',
+              userName: payload.userName || 'Teacher',
+              role: 'TEACHER',
+              tenantId: payload.tenantId,
+              className: payload.className,
+              fromDate: payload.fromDate.toISOString(),
+              toDate: payload.toDate.toISOString(),
+              reason: payload.reason,
+              status: 'PENDING',
+              createdAt: now,
+              updatedAt: now,
+            };
+
+            set((state) => ({
+              persistedTeacherLeaves: [newLeave, ...state.persistedTeacherLeaves],
+              teacherLeaves: [newLeave, ...state.persistedTeacherLeaves],
+              myLeaves: [newLeave, ...state.myLeaves],
+            }));
+            toast.success('Leave application submitted successfully');
+            return true;
+          }
+
+          const newLeave = await leaveService.applyLeave(payload, role);
+          set((state) => ({
+            myLeaves: [newLeave, ...state.myLeaves],
+          }));
+          toast.success('Leave application submitted successfully');
+          return true;
         } catch (error) {
-            console.error(error);
-            toast.error('Failed to submit leave application');
-            return false;
+          console.error(error);
+          toast.error('Failed to submit leave application');
+          return false;
         } finally {
-            set({ isSubmitting: false });
+          set({ isSubmitting: false });
         }
-    },
+      },
 
-    approveLeave: async (leaveId) => {
+      approveLeave: async (leaveId) => {
+        const localStudentLeave = get().persistedStudentLeaves.find(
+          (l) => l.id === leaveId
+        );
+        if (localStudentLeave) {
+          const updated: Leave = {
+            ...localStudentLeave,
+            status: 'APPROVED',
+            updatedAt: new Date().toISOString(),
+          };
+          set((state) => {
+            const nextPersisted = state.persistedStudentLeaves.map((l) =>
+              l.id === leaveId ? updated : l
+            );
+            return {
+              persistedStudentLeaves: nextPersisted,
+              studentLeaves: nextPersisted,
+              myLeaves: state.myLeaves.map((l) => (l.id === leaveId ? updated : l)),
+            };
+          });
+          toast.success('Leave approved');
+          return;
+        }
+
+        const localTeacherLeave = get().persistedTeacherLeaves.find(
+          (l) => l.id === leaveId
+        );
+        if (localTeacherLeave) {
+          const updated: Leave = {
+            ...localTeacherLeave,
+            status: 'APPROVED',
+            updatedAt: new Date().toISOString(),
+          };
+          set((state) => {
+            const nextPersisted = state.persistedTeacherLeaves.map((l) =>
+              l.id === leaveId ? updated : l
+            );
+            return {
+              persistedTeacherLeaves: nextPersisted,
+              teacherLeaves: nextPersisted,
+              myLeaves: state.myLeaves.map((l) => (l.id === leaveId ? updated : l)),
+            };
+          });
+          toast.success('Leave approved');
+          return;
+        }
+
         try {
-            const updatedLeave = await leaveService.approveLeave(leaveId);
-
-            // Update local state in all lists to stay in sync
-            set(state => ({
-                studentLeaves: state.studentLeaves.map(l => l.id === leaveId ? updatedLeave : l),
-                teacherLeaves: state.teacherLeaves.map(l => l.id === leaveId ? updatedLeave : l),
-                myLeaves: state.myLeaves.map(l => l.id === leaveId ? updatedLeave : l)
-            }));
-
-            toast.success('Leave approved');
+          const updatedLeave = await leaveService.approveLeave(leaveId);
+          set((state) => ({
+            studentLeaves: state.studentLeaves.map((l) =>
+              l.id === leaveId ? updatedLeave : l
+            ),
+            teacherLeaves: state.teacherLeaves.map((l) =>
+              l.id === leaveId ? updatedLeave : l
+            ),
+            myLeaves: state.myLeaves.map((l) =>
+              l.id === leaveId ? updatedLeave : l
+            ),
+          }));
+          toast.success('Leave approved');
         } catch (error) {
-            toast.error('Failed to approve leave');
+          toast.error('Failed to approve leave');
         }
-    },
+      },
 
-    rejectLeave: async (leaveId, reason) => {
+      rejectLeave: async (leaveId, reason) => {
+        const localStudentLeave = get().persistedStudentLeaves.find(
+          (l) => l.id === leaveId
+        );
+        if (localStudentLeave) {
+          const updated: Leave = {
+            ...localStudentLeave,
+            status: 'REJECTED',
+            rejectionReason: reason,
+            updatedAt: new Date().toISOString(),
+          };
+          set((state) => {
+            const nextPersisted = state.persistedStudentLeaves.map((l) =>
+              l.id === leaveId ? updated : l
+            );
+            return {
+              persistedStudentLeaves: nextPersisted,
+              studentLeaves: nextPersisted,
+              myLeaves: state.myLeaves.map((l) => (l.id === leaveId ? updated : l)),
+            };
+          });
+          toast.success('Leave rejected');
+          return;
+        }
+
+        const localTeacherLeave = get().persistedTeacherLeaves.find(
+          (l) => l.id === leaveId
+        );
+        if (localTeacherLeave) {
+          const updated: Leave = {
+            ...localTeacherLeave,
+            status: 'REJECTED',
+            rejectionReason: reason,
+            updatedAt: new Date().toISOString(),
+          };
+          set((state) => {
+            const nextPersisted = state.persistedTeacherLeaves.map((l) =>
+              l.id === leaveId ? updated : l
+            );
+            return {
+              persistedTeacherLeaves: nextPersisted,
+              teacherLeaves: nextPersisted,
+              myLeaves: state.myLeaves.map((l) => (l.id === leaveId ? updated : l)),
+            };
+          });
+          toast.success('Leave rejected');
+          return;
+        }
+
         try {
-            const updatedLeave = await leaveService.rejectLeave(leaveId, reason);
-
-            // Update local state in all lists to stay in sync
-            set(state => ({
-                studentLeaves: state.studentLeaves.map(l => l.id === leaveId ? updatedLeave : l),
-                teacherLeaves: state.teacherLeaves.map(l => l.id === leaveId ? updatedLeave : l),
-                myLeaves: state.myLeaves.map(l => l.id === leaveId ? updatedLeave : l)
-            }));
-
-            toast.success('Leave rejected');
+          const updatedLeave = await leaveService.rejectLeave(leaveId, reason);
+          set((state) => ({
+            studentLeaves: state.studentLeaves.map((l) =>
+              l.id === leaveId ? updatedLeave : l
+            ),
+            teacherLeaves: state.teacherLeaves.map((l) =>
+              l.id === leaveId ? updatedLeave : l
+            ),
+            myLeaves: state.myLeaves.map((l) =>
+              l.id === leaveId ? updatedLeave : l
+            ),
+          }));
+          toast.success('Leave rejected');
         } catch (error) {
-            toast.error('Failed to reject leave');
+          toast.error('Failed to reject leave');
         }
+      },
+    }),
+    {
+      name: 'school-erp-leaves',
+      version: 2,
+      partialize: (state) => ({
+        persistedStudentLeaves: state.persistedStudentLeaves,
+        persistedTeacherLeaves: state.persistedTeacherLeaves,
+      }),
+      storage: createJSONStorage(() => localStorage),
     }
-}));
+  )
+);

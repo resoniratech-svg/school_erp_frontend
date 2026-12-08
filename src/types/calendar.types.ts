@@ -7,6 +7,7 @@ export type EventPriority = 'low' | 'medium' | 'high';
 
 export interface CalendarEvent {
     id: string;
+    tenantId?: string;
     title: string;
     description: string;
     type: EventType;
@@ -30,6 +31,7 @@ export interface CalendarEvent {
 }
 
 export interface CalendarEventFormData {
+    tenantId?: string;
     title: string;
     description: string;
     type: EventType;

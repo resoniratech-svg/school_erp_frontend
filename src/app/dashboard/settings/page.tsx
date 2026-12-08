@@ -1,10 +1,15 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
+import { useRouter } from 'next/navigation';
 import { Save, User, Building2, Bell, Shield, Mail, Globe, Palette } from 'lucide-react';
 import { toast } from 'sonner';
+import { useAuthStore, useIsSuperAdmin } from '@/stores/auth.store';
 
 export default function SettingsPage() {
+    const router = useRouter();
+    const { user } = useAuthStore();
+    const isSuperAdmin = useIsSuperAdmin();
     const [activeTab, setActiveTab] = useState('general');
     const [settings, setSettings] = useState({
         schoolName: 'Springfield High School',
@@ -23,6 +28,12 @@ export default function SettingsPage() {
         maintenanceMode: false
     });
 
+    useEffect(() => {
+        if (user?.role === 'TEACHER') {
+            router.replace('/dashboard');
+        }
+    }, [user?.role, router]);
+
     const handleSave = (e: React.FormEvent) => {
         e.preventDefault();
         toast.success('Settings saved successfully!');
@@ -36,6 +47,10 @@ export default function SettingsPage() {
         { id: 'appearance', label: 'Appearance', icon: Palette },
     ];
 
+    if (user?.role === 'TEACHER') {
+        return null;
+    }
+
     return (
         <div className="space-y-6">
             <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
@@ -43,13 +58,15 @@ export default function SettingsPage() {
                     <h1 className="text-3xl font-bold tracking-tight">Settings</h1>
                     <p className="text-muted-foreground mt-1">Manage system preferences and configurations.</p>
                 </div>
-                <button
-                    onClick={handleSave}
-                    className="px-4 py-2 bg-primary text-primary-foreground rounded-lg hover:bg-primary/90 transition-colors flex items-center gap-2"
-                >
-                    <Save className="w-4 h-4" />
-                    <span>Save Changes</span>
-                </button>
+                {!isSuperAdmin && (
+                    <button
+                        onClick={handleSave}
+                        className="px-4 py-2 bg-primary text-primary-foreground rounded-lg hover:bg-primary/90 transition-colors flex items-center gap-2"
+                    >
+                        <Save className="w-4 h-4" />
+                        <span>Save Changes</span>
+                    </button>
+                )}
             </div>
 
             <div className="flex flex-col md:flex-row gap-6">
@@ -73,6 +90,7 @@ export default function SettingsPage() {
                 {/* Main Content Area */}
                 <div className="flex-1 bg-card rounded-xl border p-6">
                     <form onSubmit={handleSave}>
+                        <fieldset disabled={isSuperAdmin} className="space-y-6">
                         {activeTab === 'general' && (
                             <div className="space-y-6">
                                 <div>
@@ -235,6 +253,7 @@ export default function SettingsPage() {
                                 <p className="text-muted-foreground">This section is currently under development.</p>
                             </div>
                         )}
+                        </fieldset>
                     </form>
                 </div>
             </div>

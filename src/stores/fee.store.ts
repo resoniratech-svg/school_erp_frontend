@@ -1,106 +1,156 @@
-
 import { create } from 'zustand';
-import { feeService } from '@/services/fee.service';
+import { persist, createJSONStorage } from 'zustand/middleware';
 import { FeeStructure, ClassFeeSummary, StudentFeeStatus } from '@/types/fee.types';
+import { getActiveTenantScope } from '@/hooks/useActiveTenant';
+import { matchesTenantScope } from '@/stores/school.store';
 
-interface PaymentRecord {
-    id: string;
-    student: string;
-    admissionNumber: string;
-    class: string;
-    type: string;
-    amount: number;
-    date: string;
-    mode: string;
-    status: 'Success' | 'Pending' | 'Failed';
-    utrNumber?: string;
-    chequeNumber?: string;
-    bankName?: string;
+export interface PaymentRecord {
+  id: string;
+  tenantId?: string;
+  student: string;
+  admissionNumber: string;
+  class: string;
+  type: string;
+  amount: number;
+  date: string;
+  mode: string;
+  status: 'Success' | 'Pending' | 'Failed';
+  utrNumber?: string;
+  chequeNumber?: string;
+  bankName?: string;
 }
+
+const INITIAL_STRUCTURES: FeeStructure[] = [];
+
+const INITIAL_SUMMARIES: ClassFeeSummary[] = [];
+
+const INITIAL_STUDENT_FEES: StudentFeeStatus[] = [];
+
+const INITIAL_PAYMENTS: PaymentRecord[] = [];
 
 interface FeeState {
-    structures: FeeStructure[];
-    summaries: ClassFeeSummary[];
-    studentFees: StudentFeeStatus[];
-    payments: PaymentRecord[];
-    isLoading: boolean;
-    error: string | null;
+  allStructures: FeeStructure[];
+  allSummaries: ClassFeeSummary[];
+  allStudentFees: StudentFeeStatus[];
+  allPayments: PaymentRecord[];
+  structures: FeeStructure[];
+  summaries: ClassFeeSummary[];
+  studentFees: StudentFeeStatus[];
+  payments: PaymentRecord[];
+  isLoading: boolean;
+  error: string | null;
 
-    fetchStructures: () => Promise<void>;
-    fetchSummaries: () => Promise<void>;
-    fetchStudentFees: (classId?: string) => Promise<void>;
-    addStructure: (structure: Partial<FeeStructure>) => Promise<void>;
-    collectPayment: (payment: Omit<PaymentRecord, 'id' | 'status'> & { status?: PaymentRecord['status'] }) => void;
+  fetchStructures: () => Promise<void>;
+  fetchSummaries: () => Promise<void>;
+  fetchStudentFees: (classId?: string) => Promise<void>;
+  addStructure: (structure: Partial<FeeStructure>) => Promise<void>;
+  collectPayment: (payment: Omit<PaymentRecord, 'id' | 'status'> & { status?: PaymentRecord['status'] }) => void;
 }
 
-export const useFeeStore = create<FeeState>((set) => ({
-    structures: [],
-    summaries: [],
-    studentFees: [],
-    payments: [
-        { id: 'RCP-2024-001', student: 'Aarav Patel', admissionNumber: '2024-AD-001', class: '10-A', type: 'Term 1 Tuition', amount: 5500, date: '2024-01-02', mode: 'Online', status: 'Success' },
-        { id: 'RCP-2024-002', student: 'Diya Sharma', admissionNumber: '2024-AD-002', class: '9-B', type: 'Tuition Fee (Jan)', amount: 5500, date: '2024-01-02', mode: 'Cash', status: 'Success' },
-        { id: 'RCP-2024-003', student: 'Vihaan Kumar', admissionNumber: '2024-AD-003', class: '12-A', type: 'Science Lab Fee', amount: 12000, date: '2024-01-01', mode: 'Online', status: 'Pending' },
-        { id: 'RCP-2024-004', student: 'Ananya Singh', admissionNumber: '2024-AD-004', class: '8-C', type: 'Transport Fee (Q4)', amount: 4500, date: '2023-12-31', mode: 'Cheque', status: 'Success' },
-        { id: 'RCP-2024-005', student: 'Rohan Gupta', admissionNumber: '2024-AD-005', class: '11-B', type: 'Term 1 Tuition', amount: 6500, date: '2023-12-30', mode: 'Online', status: 'Failed' },
-        { id: 'RCP-2024-006', student: 'Myra Reddy', admissionNumber: '2024-AD-006', class: '5-A', type: 'Annual Fee', amount: 25000, date: '2023-12-28', mode: 'Bank Transfer', status: 'Success' },
-        { id: 'RCP-2024-007', student: 'Arjun Nair', admissionNumber: '2024-AD-007', class: '7-B', type: 'Term 1 Tuition', amount: 4500, date: '2023-12-28', mode: 'Online', status: 'Success' },
-        { id: 'RCP-2024-008', student: 'Ishaan Verma', admissionNumber: '2024-AD-008', class: '10-C', type: 'Library Fine', amount: 150, date: '2023-12-27', mode: 'Cash', status: 'Success' },
-    ],
-    isLoading: false,
-    error: null,
+export const useFeeStore = create<FeeState>()(
+  persist(
+    (set, get) => ({
+      allStructures: INITIAL_STRUCTURES,
+      allSummaries: INITIAL_SUMMARIES,
+      allStudentFees: INITIAL_STUDENT_FEES,
+      allPayments: INITIAL_PAYMENTS,
+      structures: INITIAL_STRUCTURES,
+      summaries: INITIAL_SUMMARIES,
+      studentFees: INITIAL_STUDENT_FEES,
+      payments: INITIAL_PAYMENTS,
+      isLoading: false,
+      error: null,
 
-    fetchStructures: async () => {
-        set({ isLoading: true, error: null });
-        try {
-            const structures = await feeService.getFeeStructures();
-            set({ structures, isLoading: false });
-        } catch (error) {
-            set({ error: 'Failed to fetch fee structures', isLoading: false });
+      fetchStructures: async () => {
+        const { schoolId } = getActiveTenantScope();
+        const filtered = get().allStructures.filter((s) => matchesTenantScope(s, schoolId));
+        set({ structures: filtered, isLoading: false, error: null });
+      },
+
+      fetchSummaries: async () => {
+        const { schoolId } = getActiveTenantScope();
+        const filteredSummaries = get().allSummaries.filter((s) => matchesTenantScope(s, schoolId));
+        const filteredPayments = get().allPayments.filter((p) => matchesTenantScope(p, schoolId));
+        set({ summaries: filteredSummaries, payments: filteredPayments, isLoading: false, error: null });
+      },
+
+      fetchStudentFees: async (classId?: string) => {
+        const { schoolId } = getActiveTenantScope();
+        let filtered = get().allStudentFees.filter((s) => matchesTenantScope(s, schoolId));
+        if (classId && classId !== 'all') {
+          filtered = filtered.filter((s) => s.classId === classId);
         }
-    },
+        const filteredPayments = get().allPayments.filter((p) => matchesTenantScope(p, schoolId));
+        set({ studentFees: filtered, payments: filteredPayments, isLoading: false, error: null });
+      },
 
-    fetchSummaries: async () => {
-        set({ isLoading: true, error: null });
-        try {
-            const summaries = await feeService.getClassSummaries();
-            set({ summaries, isLoading: false });
-        } catch (error) {
-            set({ error: 'Failed to fetch fee summaries', isLoading: false });
-        }
-    },
-
-    fetchStudentFees: async (classId?: string) => {
-        set({ isLoading: true, error: null });
-        try {
-            const studentFees = await feeService.getStudentFeeStatus(classId);
-            set({ studentFees, isLoading: false });
-        } catch (error) {
-            set({ error: 'Failed to fetch student fee status', isLoading: false });
-        }
-    },
-
-    addStructure: async (structure: Partial<FeeStructure>) => {
-        set({ isLoading: true, error: null });
-        try {
-            const newStructure = await feeService.saveFeeStructure(structure);
-            set((state) => ({
-                structures: [newStructure, ...state.structures],
-                isLoading: false
-            }));
-        } catch (error) {
-            set({ error: 'Failed to save fee structure', isLoading: false });
-        }
-    },
-
-    collectPayment: (payment) => {
+      addStructure: async (structure: Partial<FeeStructure>) => {
+        const { schoolId } = getActiveTenantScope();
+        const newStructure: FeeStructure = {
+          id: `fee-${Date.now()}`,
+          tenantId: structure.tenantId || schoolId || 'tenant-1',
+          classId: structure.classId || `cls-${Date.now()}`,
+          className: structure.className || 'Class',
+          academicYear: structure.academicYear || '2025-26',
+          categories: structure.categories || [],
+          totalAmount: structure.totalAmount || 0,
+          updatedAt: new Date().toISOString(),
+        };
         set((state) => {
-            const newId = `RCP-2024-${String(state.payments.length + 1).padStart(3, '0')}`;
-            const newStatus = (payment as any).status || 'Success';
-            const newPayment = { ...payment, id: newId, status: newStatus as any };
-            return {
-                payments: [newPayment, ...state.payments]
-            };
+          const updated = [newStructure, ...state.allStructures];
+          return {
+            allStructures: updated,
+            structures: updated.filter((s) => matchesTenantScope(s, schoolId)),
+            isLoading: false,
+          };
         });
+      },
+
+      collectPayment: (payment) => {
+        const { schoolId } = getActiveTenantScope();
+        set((state) => {
+          const newId = `RCP-2024-${String(state.allPayments.length + 1).padStart(3, '0')}`;
+          const newStatus = payment.status || 'Success';
+          const newPayment: PaymentRecord = {
+            ...payment,
+            id: newId,
+            tenantId: payment.tenantId || schoolId || 'tenant-1',
+            status: newStatus,
+          };
+          const updatedPayments = [newPayment, ...state.allPayments];
+          return {
+            allPayments: updatedPayments,
+            payments: updatedPayments.filter((p) => matchesTenantScope(p, schoolId)),
+          };
+        });
+      },
+    }),
+    {
+      name: 'school-erp-fees',
+      version: 2,
+      migrate: (persistedState: any, version: number) => {
+        if (!persistedState) return persistedState;
+        const filterDemo = (arr: any[]) =>
+          Array.isArray(arr)
+            ? version < 2
+              ? arr.filter((x) => x.tenantId !== 'tenant-1' && x.tenantId !== 'tenant-2')
+              : arr
+            : [];
+        return {
+          ...persistedState,
+          allStructures: filterDemo(persistedState.allStructures),
+          allSummaries: filterDemo(persistedState.allSummaries),
+          allStudentFees: filterDemo(persistedState.allStudentFees),
+          allPayments: filterDemo(persistedState.allPayments),
+        };
+      },
+      storage: createJSONStorage(() => localStorage),
+      partialize: (state) => ({
+        allStructures: state.allStructures,
+        allSummaries: state.allSummaries,
+        allStudentFees: state.allStudentFees,
+        allPayments: state.allPayments,
+      }),
     }
-}));
+  )
+);

@@ -1,10 +1,11 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useAuthStore, useIsSuperAdmin, useIsAdmin } from '@/stores/auth.store';
-import { useCampusStore } from '@/stores/campus.store';
+import { useActiveTenant } from '@/hooks/useActiveTenant';
+import { SchoolModuleKey } from '@/stores/school.store';
 import { cn } from '@/lib/utils';
 import {
   GraduationCap,
@@ -18,6 +19,7 @@ import {
   Building2,
   UserCircle,
   User,
+  UserPlus,
   ClipboardList,
   ClipboardCheck,
   FileText,
@@ -28,10 +30,10 @@ import {
   ChevronRight,
   Menu,
   X,
-  Bus,
   Send,
   Award,
   Image,
+  Layers,
 } from 'lucide-react';
 
 interface NavItem {
@@ -41,6 +43,7 @@ interface NavItem {
   badge?: number;
   children?: NavItem[];
   roles?: string[];
+  moduleKey?: SchoolModuleKey;
 }
 
 const navItems: NavItem[] = [
@@ -50,10 +53,23 @@ const navItems: NavItem[] = [
     icon: LayoutDashboard,
   },
   {
+    label: 'Schools & Admins',
+    href: '/dashboard/schools',
+    icon: Building2,
+    roles: ['SUPER_ADMIN'],
+  },
+  {
     label: 'My Profile',
     href: '/dashboard/teacher/profile',
     icon: User,
     roles: ['TEACHER'],
+  },
+  {
+    label: 'Add Student',
+    href: '/dashboard/teacher/students',
+    icon: UserPlus,
+    roles: ['TEACHER'],
+    moduleKey: 'students',
   },
   {
     label: 'My Profile',
@@ -62,37 +78,32 @@ const navItems: NavItem[] = [
     roles: ['STUDENT', 'PARENT'],
   },
   {
-    label: 'Students',
-    href: '/dashboard/students',
-    icon: GraduationCap,
+    label: 'Class',
+    href: '/dashboard/classes',
+    icon: Layers,
     roles: ['SUPER_ADMIN', 'SCHOOL_ADMIN'],
-    children: [
-      { label: 'All Students', href: '/dashboard/students', icon: GraduationCap, roles: ['SUPER_ADMIN', 'SCHOOL_ADMIN'] },
-      { label: 'Leave Management', href: '/dashboard/students/leaves', icon: FileText, roles: ['SUPER_ADMIN', 'SCHOOL_ADMIN'] },
-    ],
+    moduleKey: 'classes',
   },
   {
     label: 'Teachers',
     href: '/dashboard/teachers',
     icon: Users,
     roles: ['SUPER_ADMIN', 'SCHOOL_ADMIN'],
-    children: [
-      { label: 'All Teachers', href: '/dashboard/teachers', icon: Users },
-      { label: 'Attendance', href: '/dashboard/teachers/attendance', icon: ClipboardCheck },
-      { label: 'Leave Management', href: '/dashboard/leaves', icon: FileText },
-    ],
+    moduleKey: 'teachers',
   },
   {
     label: 'Assignment',
     href: '/dashboard/assignments',
     icon: BookOpen,
     roles: ['SUPER_ADMIN', 'SCHOOL_ADMIN', 'TEACHER'],
+    moduleKey: 'assignments',
   },
   {
     label: 'Academics',
     href: '/dashboard/academics',
     icon: BookOpen,
     roles: ['SUPER_ADMIN', 'SCHOOL_ADMIN'],
+    moduleKey: 'academics',
     children: [
       { label: 'Classes', href: '/dashboard/academics/classes', icon: BookOpen },
       { label: 'Subjects', href: '/dashboard/academics/subjects', icon: FileText },
@@ -100,10 +111,11 @@ const navItems: NavItem[] = [
     ],
   },
   {
-    label: 'Attendance',
+    label: 'Overall Attendance',
     href: '/dashboard/attendance',
     icon: ClipboardCheck,
     roles: ['SUPER_ADMIN', 'SCHOOL_ADMIN'],
+    moduleKey: 'attendance',
   },
 
   {
@@ -111,12 +123,14 @@ const navItems: NavItem[] = [
     href: '/dashboard/calendar',
     icon: Calendar,
     roles: ['SUPER_ADMIN', 'SCHOOL_ADMIN', 'TEACHER'],
+    moduleKey: 'calendar',
   },
   {
     label: 'Examinations',
     href: '/dashboard/examinations',
     icon: ClipboardList,
     roles: ['SUPER_ADMIN', 'SCHOOL_ADMIN'],
+    moduleKey: 'examinations',
     children: [
       { label: 'Exams', href: '/dashboard/examinations', icon: ClipboardList },
       { label: 'Results', href: '/dashboard/examinations/results', icon: Award },
@@ -127,6 +141,7 @@ const navItems: NavItem[] = [
     href: '/dashboard/library',
     icon: BookOpen,
     roles: ['SUPER_ADMIN', 'SCHOOL_ADMIN', 'TEACHER'],
+    moduleKey: 'library',
     children: [
       { label: 'Book Catalog', href: '/dashboard/library', icon: BookOpen },
       { label: 'Digital Library', href: '/dashboard/library/digital', icon: FileText },
@@ -137,6 +152,7 @@ const navItems: NavItem[] = [
     href: '/dashboard/fees',
     icon: IndianRupee,
     roles: ['SUPER_ADMIN', 'SCHOOL_ADMIN'],
+    moduleKey: 'fees',
     children: [
       { label: 'Overview', href: '/dashboard/fees', icon: BarChart3 },
       { label: 'Fee Structure', href: '/dashboard/fees/structure', icon: FileText },
@@ -148,24 +164,22 @@ const navItems: NavItem[] = [
     label: 'Announcements',
     href: '/dashboard/announcements',
     icon: Bell,
-    badge: 3,
     roles: ['SUPER_ADMIN', 'SCHOOL_ADMIN'],
+    moduleKey: 'announcements',
   },
   {
     label: 'Feedback',
     href: '/dashboard/feedback',
     icon: MessageSquare,
     roles: ['SUPER_ADMIN', 'SCHOOL_ADMIN'],
-    children: [
-      { label: 'Feedback Analysis', href: '/dashboard/feedback', icon: BarChart3, roles: ['SUPER_ADMIN', 'SCHOOL_ADMIN'] },
-      { label: 'Submit Feedback', href: '/dashboard/feedback/submit', icon: Send },
-    ],
+    moduleKey: 'feedback',
   },
   {
     label: 'Gallery',
     href: '/dashboard/gallery',
     icon: Image,
-    roles: ['SUPER_ADMIN', 'SCHOOL_ADMIN'],
+    roles: ['SUPER_ADMIN', 'SCHOOL_ADMIN', 'TEACHER'],
+    moduleKey: 'gallery',
   },
 
   {
@@ -173,44 +187,65 @@ const navItems: NavItem[] = [
     href: '/dashboard/reports',
     icon: BarChart3,
     roles: ['SUPER_ADMIN', 'SCHOOL_ADMIN'],
+    moduleKey: 'reports',
   },
 
 
-  {
-    label: 'My Attendance',
-    href: '/dashboard/teacher/attendance',
-    icon: Calendar,
-    roles: ['TEACHER'],
-  },
   {
     label: 'Students Attendance',
-    href: '/dashboard/teacher/live-attendance',
+    href: '/dashboard/teacher/attendance',
     icon: ClipboardCheck,
     roles: ['TEACHER'],
+    moduleKey: 'attendance',
+  },
+  {
+    label: 'Student Leaves',
+    href: '/dashboard/teacher/student-leaves',
+    icon: FileText,
+    roles: ['TEACHER'],
+    moduleKey: 'students',
   },
   {
     label: 'My Leaves',
     href: '/dashboard/teacher/leaves',
     icon: FileText,
     roles: ['TEACHER'],
+    moduleKey: 'teachers',
   },
   {
-    label: 'My Timetable',
+    label: 'Timetable',
     href: '/dashboard/teacher/timetable',
     icon: Clock,
     roles: ['TEACHER'],
+    moduleKey: 'academics',
   },
   {
     label: 'Examinations',
     href: '/dashboard/teacher/examinations',
     icon: ClipboardList,
     roles: ['TEACHER'],
+    moduleKey: 'examinations',
+  },
+  {
+    label: 'Announcements',
+    href: '/dashboard/teacher/announcements',
+    icon: Bell,
+    roles: ['TEACHER'],
+    moduleKey: 'announcements',
+  },
+  {
+    label: 'Feedback',
+    href: '/dashboard/teacher/feedback',
+    icon: MessageSquare,
+    roles: ['TEACHER'],
+    moduleKey: 'feedback',
   },
   {
     label: 'Settings',
     href: '/dashboard/settings',
     icon: Settings,
-    roles: ['SUPER_ADMIN', 'SCHOOL_ADMIN', 'TEACHER'],
+    roles: ['SUPER_ADMIN', 'SCHOOL_ADMIN'],
+    moduleKey: 'settings',
   },
   // STUDENT PORTAL ITEMS
   {
@@ -218,70 +253,74 @@ const navItems: NavItem[] = [
     href: '/dashboard/student/attendance',
     icon: Calendar,
     roles: ['STUDENT', 'PARENT'],
+    moduleKey: 'attendance',
   },
   {
     label: 'Timetable',
     href: '/dashboard/student/timetable',
     icon: Clock,
     roles: ['STUDENT', 'PARENT'],
+    moduleKey: 'academics',
   },
   {
     label: 'Class Diary',
     href: '/dashboard/student/diary',
     icon: BookOpen,
     roles: ['STUDENT', 'PARENT'],
+    moduleKey: 'assignments',
   },
   {
     label: 'Examinations',
     href: '/dashboard/student/examinations',
     icon: ClipboardList,
     roles: ['STUDENT', 'PARENT'],
+    moduleKey: 'examinations',
     children: [
       { label: 'Exams', href: '/dashboard/student/examinations', icon: ClipboardList, roles: ['STUDENT', 'PARENT'] },
       { label: 'Reports', href: '/dashboard/student/reports', icon: BarChart3, roles: ['STUDENT', 'PARENT'] }
     ],
   },
   {
-    label: 'Bus Tracking',
-    href: '/dashboard/student/bus-tracking',
-    icon: Bus,
-    roles: ['STUDENT', 'PARENT'],
-  },
-  {
     label: 'My Leaves',
     href: '/dashboard/student/leaves',
     icon: FileText,
     roles: ['STUDENT', 'PARENT'],
+    moduleKey: 'students',
   },
   {
     label: 'Academic Calendar',
     href: '/dashboard/student/calendar',
     icon: Calendar,
     roles: ['STUDENT', 'PARENT'],
+    moduleKey: 'calendar',
   },
   {
     label: 'Fees',
     href: '/dashboard/student/fees',
     icon: IndianRupee,
     roles: ['STUDENT', 'PARENT'],
+    moduleKey: 'fees',
   },
   {
     label: 'Library',
     href: '/dashboard/student/library',
     icon: BookOpen,
     roles: ['STUDENT', 'PARENT'],
+    moduleKey: 'library',
   },
   {
     label: 'Gallery',
     href: '/dashboard/student/gallery',
     icon: Image,
     roles: ['STUDENT', 'PARENT'],
+    moduleKey: 'gallery',
   },
   {
-    label: 'Notifications',
-    href: '/dashboard/student/circulars',
+    label: 'Announcements',
+    href: '/dashboard/student/announcements',
     icon: Bell,
     roles: ['STUDENT', 'PARENT'],
+    moduleKey: 'announcements',
   },
   {
     label: 'PTO Meeting',
@@ -294,6 +333,7 @@ const navItems: NavItem[] = [
     href: '/dashboard/student/feedback',
     icon: MessageSquare,
     roles: ['STUDENT', 'PARENT'],
+    moduleKey: 'feedback',
   },
 
 
@@ -303,10 +343,27 @@ export default function Sidebar() {
   const pathname = usePathname();
   const { user } = useAuthStore();
   const isSuperAdmin = useIsSuperAdmin();
-  const { selectedCampus } = useCampusStore();
+  const { schoolName, isPlatformOverview, isModuleEnabled } = useActiveTenant();
 
   const [isOpen, setIsOpen] = useState(false);
   const [expandedItems, setExpandedItems] = useState<string[]>([]);
+
+  useEffect(() => {
+    const activeParentLabels = navItems
+      .filter((item) =>
+        item.children?.some(
+          (child) =>
+            pathname === child.href || pathname.startsWith(`${child.href}/`)
+        )
+      )
+      .map((item) => item.label);
+
+    if (activeParentLabels.length > 0) {
+      setExpandedItems((prev) =>
+        Array.from(new Set([...prev, ...activeParentLabels]))
+      );
+    }
+  }, [pathname]);
 
   const toggleExpanded = (label: string) => {
     setExpandedItems((prev) =>
@@ -316,48 +373,51 @@ export default function Sidebar() {
     );
   };
 
-  const filteredNavItems = navItems.map(item => {
-    // Filter children based on roles first
-    if (item.children) {
-      return {
-        ...item,
-        children: item.children.filter(child => {
-          if (!child.roles) {
-            // For super admin, hide add/create/manage type links (except Leave Management)
+  const filteredNavItems = navItems
+    .filter((item) => {
+      // In Super Admin Platform Overview (no school selected), show only Super Admin items
+      if (isSuperAdmin && isPlatformOverview) {
+        return item.href === '/dashboard' || item.href === '/dashboard/schools';
+      }
+      return true;
+    })
+    .map((item) => {
+      // Filter children based on roles first
+      if (item.children) {
+        return {
+          ...item,
+          children: item.children.filter((child) => {
             if (isSuperAdmin) {
               const label = child.label.toLowerCase();
-              // Allow "Leave Management" specifically
               if (label === 'leave management') {
                 return true;
               }
-              if (label.includes('add') || label.includes('create') || label.includes('manage') || label.includes('new')) {
+              if (
+                label.includes('add') ||
+                label.includes('create') ||
+                label.includes('manage') ||
+                label.includes('new') ||
+                label.includes('submit')
+              ) {
                 return false;
               }
             }
-            return true;
-          }
-          if (!user) return false;
-          // For super admin, hide add/create/manage type links (except Leave Management)
-          if (isSuperAdmin) {
-            const label = child.label.toLowerCase();
-            // Allow "Leave Management" specifically
-            if (label === 'leave management') {
-              return true;
-            }
-            if (label.includes('add') || label.includes('create') || label.includes('manage') || label.includes('new')) {
-              return false;
-            }
-          }
-          return child.roles.includes(user.role);
-        })
-      };
-    }
-    return item;
-  }).filter((item) => {
-    if (!item.roles) return true;
-    if (!user) return false;
-    return item.roles.includes(user.role);
-  });
+            if (!child.roles) return true;
+            if (!user) return false;
+            return child.roles.includes(user.role);
+          }),
+        };
+      }
+      return item;
+    })
+    .filter((item) => {
+      if (item.moduleKey && !isModuleEnabled(item.moduleKey)) {
+        return false;
+      }
+      if (!item.roles) return true;
+      if (!user) return false;
+      return item.roles.includes(user.role);
+    });
 
   const isActive = (href: string) => pathname === href;
   const isParentActive = (item: NavItem) =>
@@ -398,7 +458,11 @@ export default function Sidebar() {
           <div>
             <span className="text-lg font-bold">School ERP</span>
             <p className="text-xs text-muted-foreground">
-              {isSuperAdmin && selectedCampus ? selectedCampus.name : (isSuperAdmin ? 'Platform Admin' : user?.tenant?.name || 'Dashboard')}
+              {isSuperAdmin
+                ? isPlatformOverview
+                  ? 'Platform Admin (All Schools)'
+                  : schoolName
+                : schoolName || user?.tenant?.name || 'Dashboard'}
             </p>
           </div>
         </div>

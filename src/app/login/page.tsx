@@ -4,7 +4,7 @@ import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { useAuthStore } from '@/stores/auth.store';
-import { useCampusStore } from '@/stores/campus.store';
+import { useSchoolStore } from '@/stores/school.store';
 import { cn } from '@/lib/utils';
 import {
   GraduationCap,
@@ -43,8 +43,8 @@ export default function LoginPage() {
       const user = useAuthStore.getState().user;
 
       if (user?.role === 'SUPER_ADMIN') {
-        useCampusStore.getState().setSelectedCampus(null);
-        router.replace('/dashboard/select-campus');
+        useSchoolStore.getState().selectSchool(null);
+        router.replace('/dashboard');
       } else {
         router.replace('/dashboard');
       }
@@ -251,36 +251,13 @@ export default function LoginPage() {
                     phone: '+91 99999 99999',
                     tenant: null
                   });
-                  useCampusStore.getState().setSelectedCampus(null);
+                  useSchoolStore.getState().selectSchool(null);
                   toast.success('Logged in as Super Admin (Demo)');
-                  router.replace('/dashboard/select-campus');
-                }}
-                className="w-full py-2.5 border-2 border-border bg-background hover:bg-muted rounded-lg text-sm font-medium transition-colors"
-              >
-                🔑 Login as Super Admin
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const { setUser } = useAuthStore.getState();
-                  setUser({
-                    id: 'ADM001',
-                    email: 'admin@demo-school.edu',
-                    firstName: 'School',
-                    lastName: 'Admin',
-                    role: 'SCHOOL_ADMIN',
-                    tenantId: 'tenant-1',
-                    permissions: ['school:*'],
-                    isEmailVerified: true,
-                    phone: '+91 98888 88888',
-                    tenant: { id: 't1', name: 'Demo School', code: 'DS', isActive: true }
-                  });
-                  toast.success('Logged in as School Admin (Demo)');
                   router.replace('/dashboard');
                 }}
                 className="w-full py-2.5 border-2 border-border bg-background hover:bg-muted rounded-lg text-sm font-medium transition-colors"
               >
-                🏫 Login as School Admin
+                🔑 Login as Super Admin
               </button>
               <button
                 type="button"
@@ -331,7 +308,7 @@ export default function LoginPage() {
             </div>
             <div className="mt-4 pt-4 border-t border-border">
               <p className="text-xs text-muted-foreground text-center">
-                💡 Click any button above for instant demo access (no password needed)
+                💡 Log in as <strong>Super Admin</strong> to create a school and School Admin credentials, then sign in above using those credentials.
               </p>
             </div>
           </div>

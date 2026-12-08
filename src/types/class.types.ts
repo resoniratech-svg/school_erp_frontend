@@ -14,6 +14,7 @@ export interface Section {
 
 export interface Class {
     id: string;
+    tenantId?: string;
     name: string; // e.g., 'Class 1', 'Class 2'
     sections: Section[];
     academicYear: AcademicYear;

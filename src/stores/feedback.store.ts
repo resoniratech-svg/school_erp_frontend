@@ -1,116 +1,223 @@
-// Feedback State Management (Zustand)
-// ====================================
+// Feedback State Management (Zustand, persisted & tenant-scoped)
+// ================================================================
 
 import { create } from 'zustand';
-import { feedbackService } from '@/services/feedback.service';
+import { persist, createJSONStorage } from 'zustand/middleware';
+import { getActiveTenantScope } from '@/hooks/useActiveTenant';
+import { matchesTenantScope } from '@/stores/school.store';
 import {
-    Feedback,
-    FeedbackFormData,
-    FeedbackSummary,
-    FeedbackFilters
+  Feedback,
+  FeedbackFormData,
+  FeedbackSummary,
+  FeedbackFilters,
 } from '@/types/feedback.types';
 
-interface FeedbackState {
-    // Data
-    feedbackList: Feedback[];
-    summary: FeedbackSummary | null;
-    selectedFeedback: Feedback | null;
-    filters: FeedbackFilters;
-
-    // Loading states
-    isLoading: boolean;
-    isSubmitting: boolean;
-
-    // Actions
-    fetchFeedback: (filters?: FeedbackFilters) => Promise<void>;
-    fetchSummary: () => Promise<void>;
-    fetchFeedbackById: (id: string) => Promise<void>;
-    submitFeedback: (data: FeedbackFormData) => Promise<boolean>;
-    updateStatus: (id: string, status: 'pending' | 'reviewed' | 'resolved', notes?: string) => Promise<boolean>;
-    setFilters: (filters: FeedbackFilters) => void;
-    clearSelectedFeedback: () => void;
+function computeSummary(items: Feedback[]): FeedbackSummary {
+  return {
+    totalCount: items.length,
+    positiveCount: items.filter((f) => f.type === 'positive').length,
+    negativeCount: items.filter((f) => f.type === 'negative').length,
+    neutralCount: items.filter((f) => f.type === 'neutral').length,
+    pendingCount: items.filter((f) => f.status === 'pending').length,
+    resolvedCount: items.filter((f) => f.status === 'resolved').length,
+  };
 }
 
-export const useFeedbackStore = create<FeedbackState>((set, get) => ({
-    // Initial state
-    feedbackList: [],
-    summary: null,
-    selectedFeedback: null,
-    filters: {},
-    isLoading: false,
-    isSubmitting: false,
+function applyFeedbackFilters(items: Feedback[], filters?: FeedbackFilters): Feedback[] {
+  let result = [...items];
+  if (filters) {
+    if (filters.type) {
+      result = result.filter((f) => f.type === filters.type);
+    }
+    if (filters.category) {
+      result = result.filter((f) => f.category === filters.category);
+    }
+    if (filters.status) {
+      result = result.filter((f) => f.status === filters.status);
+    }
+    if (filters.isAnonymous !== undefined) {
+      result = result.filter((f) => f.isAnonymous === filters.isAnonymous);
+    }
+  }
+  return result.sort(
+    (a, b) => new Date(b.submittedAt).getTime() - new Date(a.submittedAt).getTime()
+  );
+}
 
-    // Fetch all feedback with filters
-    fetchFeedback: async (filters?: FeedbackFilters) => {
-        set({ isLoading: true });
-        try {
-            const feedbackList = await feedbackService.getFeedback(filters || get().filters);
-            set({ feedbackList, isLoading: false });
-        } catch (error) {
-            console.error('Failed to fetch feedback:', error);
-            set({ isLoading: false });
-        }
-    },
+interface FeedbackState {
+  allFeedback: Feedback[];
+  feedbackList: Feedback[];
+  summary: FeedbackSummary | null;
+  selectedFeedback: Feedback | null;
+  filters: FeedbackFilters;
 
-    // Fetch summary stats
-    fetchSummary: async () => {
-        try {
-            const summary = await feedbackService.getSummary();
-            set({ summary });
-        } catch (error) {
-            console.error('Failed to fetch summary:', error);
-        }
-    },
+  isLoading: boolean;
+  isSubmitting: boolean;
 
-    // Fetch single feedback
-    fetchFeedbackById: async (id: string) => {
-        set({ isLoading: true });
-        try {
-            const selectedFeedback = await feedbackService.getFeedbackById(id);
-            set({ selectedFeedback, isLoading: false });
-        } catch (error) {
-            console.error('Failed to fetch feedback:', error);
-            set({ isLoading: false });
-        }
-    },
+  fetchFeedback: (filters?: FeedbackFilters) => Promise<void>;
+  fetchSummary: () => Promise<void>;
+  fetchFeedbackById: (id: string) => Promise<void>;
+  submitFeedback: (data: FeedbackFormData) => Promise<boolean>;
+  updateStatus: (
+    id: string,
+    status: 'pending' | 'reviewed' | 'resolved',
+    notes?: string
+  ) => Promise<boolean>;
+  deleteFeedback: (id: string) => void;
+  setFilters: (filters: FeedbackFilters) => void;
+  clearSelectedFeedback: () => void;
+}
 
-    // Submit new feedback
-    submitFeedback: async (data: FeedbackFormData) => {
+export const useFeedbackStore = create<FeedbackState>()(
+  persist(
+    (set, get) => ({
+      allFeedback: [],
+      feedbackList: [],
+      summary: {
+        totalCount: 0,
+        positiveCount: 0,
+        negativeCount: 0,
+        neutralCount: 0,
+        pendingCount: 0,
+        resolvedCount: 0,
+      },
+      selectedFeedback: null,
+      filters: {},
+      isLoading: false,
+      isSubmitting: false,
+
+      fetchFeedback: async (filters?: FeedbackFilters) => {
+        const activeFilters = filters ?? get().filters;
+        const { schoolId } = getActiveTenantScope();
+        const scoped = get().allFeedback.filter((f) => matchesTenantScope(f, schoolId));
+        const filtered = applyFeedbackFilters(scoped, activeFilters);
+        set({
+          feedbackList: filtered,
+          summary: computeSummary(scoped),
+          isLoading: false,
+        });
+      },
+
+      fetchSummary: async () => {
+        const { schoolId } = getActiveTenantScope();
+        const scoped = get().allFeedback.filter((f) => matchesTenantScope(f, schoolId));
+        set({ summary: computeSummary(scoped) });
+      },
+
+      fetchFeedbackById: async (id: string) => {
+        const { schoolId } = getActiveTenantScope();
+        const found =
+          get().allFeedback.find(
+            (f) => f.id === id && matchesTenantScope(f, schoolId)
+          ) || null;
+        set({ selectedFeedback: found, isLoading: false });
+      },
+
+      submitFeedback: async (data: FeedbackFormData) => {
         set({ isSubmitting: true });
         try {
-            await feedbackService.submitFeedback(data);
-            set({ isSubmitting: false });
-            return true;
-        } catch (error) {
-            console.error('Failed to submit feedback:', error);
-            set({ isSubmitting: false });
-            return false;
-        }
-    },
+          const { schoolId } = getActiveTenantScope();
+          const tenantId = data.tenantId || schoolId || undefined;
+          const newFeedback: Feedback = {
+            id: `fb-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            tenantId,
+            type: data.type,
+            category: data.category,
+            message: data.message.trim(),
+            isAnonymous: data.isAnonymous,
+            authorId: data.authorId || data.submittedBy?.id,
+            submittedBy: data.isAnonymous ? undefined : data.submittedBy,
+            submittedAt: new Date().toISOString(),
+            status: 'pending',
+          };
 
-    // Update feedback status
-    updateStatus: async (id: string, status: 'pending' | 'reviewed' | 'resolved', notes?: string) => {
-        try {
-            await feedbackService.updateFeedbackStatus(id, status, notes);
-            // Refresh list and selected
-            await get().fetchFeedback();
-            if (get().selectedFeedback?.id === id) {
-                await get().fetchFeedbackById(id);
-            }
-            return true;
+          const updatedAll = [newFeedback, ...get().allFeedback];
+          const scoped = updatedAll.filter((f) => matchesTenantScope(f, schoolId));
+          set({
+            allFeedback: updatedAll,
+            feedbackList: applyFeedbackFilters(scoped, get().filters),
+            summary: computeSummary(scoped),
+            isSubmitting: false,
+          });
+          return true;
         } catch (error) {
-            console.error('Failed to update status:', error);
-            return false;
+          console.error('Failed to submit feedback:', error);
+          set({ isSubmitting: false });
+          return false;
         }
-    },
+      },
 
-    // Set filters
-    setFilters: (filters: FeedbackFilters) => {
+      updateStatus: async (
+        id: string,
+        status: 'pending' | 'reviewed' | 'resolved',
+        notes?: string
+      ) => {
+        const { schoolId } = getActiveTenantScope();
+        const updatedAll = get().allFeedback.map((f) =>
+          f.id === id
+            ? {
+                ...f,
+                status,
+                ...(notes !== undefined ? { adminNotes: notes } : {}),
+              }
+            : f
+        );
+        const scoped = updatedAll.filter((f) => matchesTenantScope(f, schoolId));
+        const currentSelected = get().selectedFeedback;
+        const nextSelected =
+          currentSelected?.id === id
+            ? updatedAll.find((f) => f.id === id) || null
+            : currentSelected;
+
+        set({
+          allFeedback: updatedAll,
+          feedbackList: applyFeedbackFilters(scoped, get().filters),
+          summary: computeSummary(scoped),
+          selectedFeedback: nextSelected,
+        });
+        return true;
+      },
+
+      deleteFeedback: (id: string) => {
+        const { schoolId } = getActiveTenantScope();
+        const updatedAll = get().allFeedback.filter((f) => f.id !== id);
+        const scoped = updatedAll.filter((f) => matchesTenantScope(f, schoolId));
+        set({
+          allFeedback: updatedAll,
+          feedbackList: applyFeedbackFilters(scoped, get().filters),
+          summary: computeSummary(scoped),
+          selectedFeedback:
+            get().selectedFeedback?.id === id ? null : get().selectedFeedback,
+        });
+      },
+
+      setFilters: (filters: FeedbackFilters) => {
         set({ filters });
-    },
+      },
 
-    // Clear selected feedback
-    clearSelectedFeedback: () => {
+      clearSelectedFeedback: () => {
         set({ selectedFeedback: null });
-    },
-}));
+      },
+    }),
+    {
+      name: 'school-erp-feedback',
+      version: 2,
+      migrate: (persistedState: any, version: number) => {
+        if (!persistedState || !Array.isArray(persistedState.allFeedback)) {
+          return { allFeedback: [] };
+        }
+        return {
+          ...persistedState,
+          allFeedback:
+            version < 2
+              ? persistedState.allFeedback.filter((f: any) => Boolean(f.tenantId))
+              : persistedState.allFeedback,
+        };
+      },
+      partialize: (state) => ({
+        allFeedback: state.allFeedback,
+      }),
+      storage: createJSONStorage(() => localStorage),
+    }
+  )
+);

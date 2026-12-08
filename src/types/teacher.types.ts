@@ -10,9 +10,12 @@ export interface TeacherQualification {
 
 export interface Teacher {
   id: string;
+  tenantId?: string;
   firstName: string;
   lastName: string;
   email: string;
+  password?: string;
+  assignedClass?: string;
   phone: string;
   specialization: string; // e.g. "Mathematics", "Science"
   joinDate: string;

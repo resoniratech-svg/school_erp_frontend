@@ -263,8 +263,14 @@ export default function FeedbackDetailPage() {
                                     <div>
                                         <p className="font-bold">{feedback.submittedBy.name}</p>
                                         <p className="text-xs text-muted-foreground">
-                                            {feedback.submittedBy.role === 'PARENT' ? 'Parent' : 'Student'}
-                                            {feedback.submittedBy.class && ` • Class ${feedback.submittedBy.class}`}
+                                            {feedback.submittedBy.role === 'PARENT'
+                                                ? 'Parent'
+                                                : feedback.submittedBy.role === 'TEACHER'
+                                                  ? 'Teacher'
+                                                  : feedback.submittedBy.role === 'SCHOOL_ADMIN'
+                                                    ? 'School Admin'
+                                                    : 'Student'}
+                                            {feedback.submittedBy.class && ` • ${feedback.submittedBy.class}`}
                                         </p>
                                     </div>
                                 </div>

@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { useFeeStore } from '@/stores/fee.store';
+import { useActiveTenant } from '@/hooks/useActiveTenant';
 import {
     Search,
     Filter,
@@ -35,12 +36,13 @@ export default function StudentFeesPage() {
     const classIdFromUrl = searchParams.get('classId');
 
     const { studentFees, fetchStudentFees, isLoading } = useFeeStore();
+    const { schoolId } = useActiveTenant();
     const [searchQuery, setSearchQuery] = useState('');
     const [selectedClass, setSelectedClass] = useState(classIdFromUrl || '');
 
     useEffect(() => {
         fetchStudentFees(selectedClass);
-    }, [fetchStudentFees, selectedClass]);
+    }, [fetchStudentFees, selectedClass, schoolId]);
 
     const filteredStudents = studentFees.filter((s: StudentFeeStatus) =>
         s.studentName.toLowerCase().includes(searchQuery.toLowerCase()) ||

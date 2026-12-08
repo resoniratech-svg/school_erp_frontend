@@ -33,6 +33,7 @@ import Link from 'next/link';
 import { toast } from 'sonner';
 import { X, CalendarDays, TrendingUp, Info } from 'lucide-react';
 import { useIsSuperAdmin } from '@/stores/auth.store';
+import { useActiveTenant } from '@/hooks/useActiveTenant';
 
 const feeSchema = z.object({
     classId: z.string().min(1, 'Class is required'),
@@ -47,6 +48,7 @@ type FeeFormValues = z.infer<typeof feeSchema>;
 
 export default function FeeStructurePage() {
     const isSuperAdmin = useIsSuperAdmin();
+    const { schoolId } = useActiveTenant();
     const { structures, fetchStructures, addStructure, isLoading } = useFeeStore();
     const [isAdding, setIsAdding] = useState(false);
     const [editingId, setEditingId] = useState<string | null>(null);
@@ -78,7 +80,7 @@ export default function FeeStructurePage() {
 
     useEffect(() => {
         fetchStructures();
-    }, [fetchStructures]);
+    }, [fetchStructures, schoolId]);
 
     const handleEdit = (structure: any) => {
         setEditingId(structure.id);

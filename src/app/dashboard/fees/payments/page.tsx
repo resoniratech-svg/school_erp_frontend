@@ -37,9 +37,11 @@ import { Button } from '@/components/ui/button';
 import { useEffect } from 'react';
 import { useFeeStore } from '@/stores/fee.store';
 import { useIsSuperAdmin } from '@/stores/auth.store';
+import { useActiveTenant } from '@/hooks/useActiveTenant';
 
 export default function FeePaymentsPage() {
     const isSuperAdmin = useIsSuperAdmin();
+    const { schoolId } = useActiveTenant();
     const { payments, collectPayment, studentFees, fetchStudentFees } = useFeeStore();
     const [searchQuery, setSearchQuery] = useState('');
     const [selectedPayment, setSelectedPayment] = useState<any>(null);
@@ -95,10 +97,8 @@ export default function FeePaymentsPage() {
     const [showSuggestions, setShowSuggestions] = useState(false);
 
     useEffect(() => {
-        if (studentFees.length === 0) {
-            fetchStudentFees();
-        }
-    }, [fetchStudentFees, studentFees.length]);
+        fetchStudentFees();
+    }, [fetchStudentFees, schoolId]);
 
     const handleStudentNameChange = (query: string) => {
         setFormData({ ...formData, studentName: query });

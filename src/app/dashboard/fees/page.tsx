@@ -21,6 +21,7 @@ import { Badge } from '@/components/ui/badge';
 import Link from 'next/link';
 import { toast } from 'sonner';
 import { useIsSuperAdmin } from '@/stores/auth.store';
+import { useActiveTenant } from '@/hooks/useActiveTenant';
 import {
     Dialog,
     DialogContent,
@@ -35,10 +36,11 @@ export default function FeesDashboard() {
     const [showTransactions, setShowTransactions] = useState(false);
     const [activeDetail, setActiveDetail] = useState<'receivable' | 'collected' | 'outstanding' | 'students' | null>(null);
     const isSuperAdmin = useIsSuperAdmin();
+    const { schoolId } = useActiveTenant();
 
     useEffect(() => {
         fetchSummaries();
-    }, [fetchSummaries]);
+    }, [fetchSummaries, schoolId]);
 
     const totalStats = summaries.reduce((acc, curr) => ({
         totalStudents: acc.totalStudents + curr.totalStudents,

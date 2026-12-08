@@ -25,6 +25,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/com
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { useCalendarStore } from '@/stores/calendar.store';
+import { useAuthStore } from '@/stores/auth.store';
 import { EventType } from '@/types/calendar.types';
 import { toast } from 'sonner';
 
@@ -88,7 +89,9 @@ function formatTime(time?: string): string {
 export default function EventDetailPage() {
     const params = useParams();
     const router = useRouter();
+    const { user } = useAuthStore();
     const { selectedEvent, isLoading, fetchEventById, deleteEvent, clearSelectedEvent } = useCalendarStore();
+    const canManageEvents = user?.role === 'SCHOOL_ADMIN';
 
     const eventId = params.id as string;
 
@@ -166,17 +169,13 @@ export default function EventDetailPage() {
                         <h1 className="text-2xl font-bold tracking-tight">{event.title}</h1>
                     </div>
                 </div>
-                <div className="flex items-center gap-2">
-                    <Button variant="outline" className="gap-2" asChild>
-                        <Link href={`/dashboard/calendar/${event.id}/edit`}>
-                            <Edit className="w-4 h-4" />
-                            Edit
-                        </Link>
-                    </Button>
-                    <Button variant="destructive" size="icon" onClick={handleDelete}>
-                        <Trash2 className="w-4 h-4" />
-                    </Button>
-                </div>
+                {canManageEvents && (
+                    <div className="flex items-center gap-2">
+                        <Button variant="destructive" size="icon" onClick={handleDelete} title="Delete Event">
+                            <Trash2 className="w-4 h-4" />
+                        </Button>
+                    </div>
+                )}
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">

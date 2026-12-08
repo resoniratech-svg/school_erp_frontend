@@ -28,6 +28,7 @@ import { useFeedbackStore } from '@/stores/feedback.store';
 import { Feedback, FeedbackType, FeedbackCategory } from '@/types/feedback.types';
 import { toast } from 'sonner';
 import { useIsAdmin } from '@/stores/auth.store';
+import { useActiveTenant } from '@/hooks/useActiveTenant';
 
 const typeConfig: Record<FeedbackType, { label: string; icon: React.ReactNode; color: string; bg: string }> = {
     positive: {
@@ -88,13 +89,14 @@ export default function FeedbackDashboard() {
     } = useFeedbackStore();
 
     const isAdmin = useIsAdmin();
+    const { schoolId } = useActiveTenant();
     const [searchQuery, setSearchQuery] = useState('');
     const [typeFilter, setTypeFilter] = useState<FeedbackType | ''>('');
 
     useEffect(() => {
         fetchFeedback();
         fetchSummary();
-    }, [fetchFeedback, fetchSummary]);
+    }, [fetchFeedback, fetchSummary, schoolId]);
 
     useEffect(() => {
         const newFilters: any = {};
@@ -300,7 +302,19 @@ export default function FeedbackDashboard() {
                                                         <span className="font-semibold text-foreground/70">
                                                             {feedback.submittedBy.name}
                                                             <span className="font-normal border-l ml-2 pl-2 border-border">
-                                                                {feedback.submittedBy.role === 'PARENT' ? 'Parent' : 'Student'}
+                                                                {feedback.submittedBy.role === 'PARENT'
+                                                                    ? 'Parent'
+                                                                    : feedback.submittedBy.role === 'TEACHER'
+                                                                      ? 'Teacher'
+                                                                      : feedback.submittedBy.role === 'SCHOOL_ADMIN'
+                                                                        ? 'School Admin'
+                                                                        : 'Student'}
+                                                                {feedback.submittedBy.studentName
+                                                                    ? ` • Parent of ${feedback.submittedBy.studentName}`
+                                                                    : ''}
+                                                                {feedback.submittedBy.class
+                                                                    ? ` • ${feedback.submittedBy.class}`
+                                                                    : ''}
                                                             </span>
                                                         </span>
                                                     )}

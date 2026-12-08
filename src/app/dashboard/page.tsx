@@ -3,7 +3,13 @@
 import { useState, useEffect } from 'react';
 import { useAuthStore, useIsSuperAdmin, useIsAdmin } from '@/stores/auth.store';
 import { cn, formatNumber, formatCurrency } from '@/lib/utils';
-import { useCampusStore } from '@/stores/campus.store';
+import { useSchoolStore, matchesTenantScope, ALL_SCHOOL_MODULES } from '@/stores/school.store';
+import { useActiveTenant } from '@/hooks/useActiveTenant';
+import { useStudentStore } from '@/stores/student.store';
+import { useTeacherStore } from '@/stores/teacher.store';
+import { useClassStore } from '@/stores/class.store';
+import { useFeeStore } from '@/stores/fee.store';
+import { useParentStudentData } from '@/hooks/useParentStudentData';
 import {
   Users,
   GraduationCap,
@@ -18,7 +24,10 @@ import {
   CheckCircle,
   Clock,
   FileText,
-  Award
+  Award,
+  ShieldCheck,
+  Plus,
+  Sliders,
 } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import axios from 'axios';
@@ -35,9 +44,15 @@ export default function DashboardPage() {
   const isSuperAdmin = useIsSuperAdmin();
   const isAdmin = useIsAdmin();
   const token = Cookies.get('accessToken');
-  const { selectedCampus, setSelectedCampus } = useCampusStore();
+  const { schools, schoolAdmins, selectSchool } = useSchoolStore();
+  const { schoolId, schoolName, isPlatformOverview, isModuleEnabled } = useActiveTenant();
+  const { students } = useStudentStore();
+  const { allTeachers } = useTeacherStore();
+  const { allClasses } = useClassStore();
+  const { allSummaries, allPayments } = useFeeStore();
+  const parentData = useParentStudentData();
 
-  // Fetch tenant statistics
+  // Fetch tenant statistics (optional live backend)
   const { data: tenantStats, isLoading: loadingTenantStats } = useQuery({
     queryKey: ['tenant-statistics', user?.tenantId],
     queryFn: async () => {
@@ -51,7 +66,7 @@ export default function DashboardPage() {
     enabled: !!user?.tenantId && !!token && isAdmin,
   });
 
-  // Fetch student statistics
+  // Fetch student statistics (optional live backend)
   const { data: studentStats, isLoading: loadingStudentStats } = useQuery({
     queryKey: ['student-statistics'],
     queryFn: async () => {
@@ -64,7 +79,7 @@ export default function DashboardPage() {
     enabled: !!token && !isSuperAdmin,
   });
 
-  // Fetch all tenants for super admin
+  // Fetch all tenants for super admin (optional live backend)
   const { data: tenantsData, isLoading: loadingTenants } = useQuery({
     queryKey: ['tenants'],
     queryFn: async () => {
@@ -79,207 +94,324 @@ export default function DashboardPage() {
 
   const isLoading = loadingTenantStats || loadingStudentStats || loadingTenants;
 
-  // Combine stats from API
+  const scopedStudents = students.filter((s) => matchesTenantScope(s, schoolId));
+  const scopedTeachers = allTeachers.filter((t) => matchesTenantScope(t, schoolId));
+  const scopedClasses = allClasses.filter((c) => matchesTenantScope(c, schoolId));
+  const scopedSummaries = allSummaries.filter((s) => matchesTenantScope(s, schoolId));
+  const scopedPayments = allPayments.filter(
+    (p) => matchesTenantScope(p, schoolId) && p.status === 'Success'
+  );
+
+  const computedRevenue =
+    scopedSummaries.length > 0
+      ? scopedSummaries.reduce((sum, s) => sum + s.collectedAmount, 0)
+      : scopedPayments.reduce((sum, p) => sum + p.amount, 0);
+  const computedPendingFees = scopedSummaries.reduce((sum, s) => sum + s.pendingAmount, 0);
+
+  // Combine live local store stats with API stats when available
   const stats = {
-    totalStudents: isSuperAdmin && selectedCampus ? selectedCampus.students : (studentStats?.totalStudents || tenantStats?.totalStudents || 0),
-    totalTeachers: isSuperAdmin && selectedCampus ? selectedCampus.teachers : (tenantStats?.totalTeachers || 0),
-    totalClasses: tenantStats?.totalClasses || 0,
-    totalRevenue: isSuperAdmin && selectedCampus ? selectedCampus.revenue : (tenantStats?.totalRevenue || 0),
-    attendance: studentStats?.attendanceRate || 85, // Default for view
-    pendingFees: tenantStats?.pendingFees || 0,
-    // Super Admin specific
-    totalTenants: tenantsData?.meta?.total || 0,
-    activeSchools: tenantsData?.tenants?.filter((t: any) => t.isActive).length || 0,
+    totalStudents: studentStats?.totalStudents ?? tenantStats?.totalStudents ?? scopedStudents.length,
+    totalTeachers: tenantStats?.totalTeachers ?? scopedTeachers.length,
+    totalClasses: tenantStats?.totalClasses ?? scopedClasses.length,
+    totalRevenue: tenantStats?.totalRevenue ?? computedRevenue,
+    attendance: studentStats?.attendanceRate ?? (scopedStudents.length > 0 ? 92 : 0),
+    pendingFees: tenantStats?.pendingFees ?? computedPendingFees,
+    totalTenants: tenantsData?.meta?.total ?? schools.length,
+    activeSchools: tenantsData?.tenants?.filter((t: any) => t.isActive).length ?? schools.filter((s) => s.isActive).length,
   };
 
-  // Redirect to campus select if Super Admin and no campus selected
-  useEffect(() => {
-    if (isSuperAdmin && !selectedCampus) {
-      router.replace('/dashboard/select-campus');
-    }
-  }, [isSuperAdmin, selectedCampus, router]);
-
-  // Block rendering until redirect happens or conditions met
-  if (isSuperAdmin && !selectedCampus) {
-    return null;
-  }
+  const currentSchool = schoolId ? schools.find((s) => s.id === schoolId) || null : null;
 
   // Student/Parent Dashboard View
   if (user?.role === 'STUDENT' || user?.role === 'PARENT') {
+    const pendingLeaves = parentData.childLeaves.filter(
+      (l) => l.status === 'PENDING'
+    ).length;
+
     return (
       <div className="space-y-6">
         <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
           <div>
-            <h1 className="text-3xl font-bold tracking-tight">Student Dashboard</h1>
-            <p className="text-muted-foreground mt-1">Welcome back, {user.firstName}! Here's your academic summary.</p>
+            <h1 className="text-3xl font-bold tracking-tight">
+              {user.role === 'PARENT' ? 'Parent Dashboard' : 'Student Dashboard'}
+            </h1>
+            <p className="text-muted-foreground mt-1">
+              {user.role === 'PARENT'
+                ? `Welcome back, ${parentData.parentName}! Viewing live details for ${parentData.studentName}${schoolName ? ` (${schoolName})` : ''}.`
+                : `Welcome back, ${parentData.studentName}! Here's your live academic overview.`}
+            </p>
           </div>
           <div className="bg-primary/10 px-4 py-2 rounded-lg border border-primary/20">
-            <p className="text-sm font-semibold text-primary">Class: 10-A | Roll No: 24</p>
+            <p className="text-sm font-semibold text-primary">
+              Class: {parentData.studentClass || 'N/A'} | Roll No: {parentData.rollNo || 'N/A'}
+              {parentData.admissionNo ? ` | Adm: ${parentData.admissionNo}` : ''}
+            </p>
           </div>
         </div>
 
-        {/* Student Quick Stats */}
+        {/* Real Quick Stats */}
         <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-4">
           <div className="bg-card p-6 rounded-xl border shadow-sm">
             <div className="flex justify-between items-start">
               <div>
                 <p className="text-sm font-medium text-muted-foreground">Attendance</p>
-                <h3 className="text-2xl font-bold mt-2">92%</h3>
+                <h3 className="text-2xl font-bold mt-2">
+                  {parentData.attendanceStats.totalMarkedSessions > 0
+                    ? `${parentData.attendanceStats.percentage}%`
+                    : '—'}
+                </h3>
               </div>
               <div className="p-2 bg-green-100 dark:bg-green-900/30 rounded-lg">
                 <CheckCircle className="w-5 h-5 text-green-600 dark:text-green-400" />
               </div>
             </div>
             <div className="mt-4 h-2 bg-muted rounded-full overflow-hidden">
-              <div className="h-full bg-green-500 rounded-full" style={{ width: '92%' }}></div>
+              <div
+                className="h-full bg-green-500 rounded-full"
+                style={{ width: `${parentData.attendanceStats.percentage}%` }}
+              />
             </div>
-            <p className="text-xs text-muted-foreground mt-2">184/200 days present</p>
+            <p className="text-xs text-muted-foreground mt-2">
+              {parentData.attendanceStats.totalMarkedSessions > 0
+                ? `${parentData.attendanceStats.presentSessions}/${parentData.attendanceStats.totalMarkedSessions} sessions present`
+                : 'No attendance marked yet'}
+            </p>
           </div>
 
           <div className="bg-card p-6 rounded-xl border shadow-sm">
             <div className="flex justify-between items-start">
               <div>
-                <p className="text-sm font-medium text-muted-foreground">GPA / Performance</p>
-                <h3 className="text-2xl font-bold mt-2">A (8.5)</h3>
+                <p className="text-sm font-medium text-muted-foreground">Subjects</p>
+                <h3 className="text-2xl font-bold mt-2">{parentData.classSubjects.length}</h3>
               </div>
               <div className="p-2 bg-blue-100 dark:bg-blue-900/30 rounded-lg">
-                <TrendingUp className="w-5 h-5 text-blue-600 dark:text-blue-400" />
+                <BookOpen className="w-5 h-5 text-blue-600 dark:text-blue-400" />
               </div>
             </div>
-            <p className="text-xs text-muted-foreground mt-2 font-medium text-blue-600">+0.5 from last term</p>
+            <p className="text-xs text-muted-foreground mt-2">
+              {parentData.studentClass
+                ? `Configured for ${parentData.studentClass}`
+                : 'Assigned class curriculum'}
+            </p>
           </div>
 
           <div className="bg-card p-6 rounded-xl border shadow-sm">
             <div className="flex justify-between items-start">
               <div>
-                <p className="text-sm font-medium text-muted-foreground">Fee Status</p>
-                <h3 className="text-2xl font-bold mt-2">₹12,400</h3>
+                <p className="text-sm font-medium text-muted-foreground">Fee Due</p>
+                <h3 className="text-2xl font-bold mt-2">
+                  {formatCurrency(parentData.feeData.dueAmount)}
+                </h3>
               </div>
               <div className="p-2 bg-red-100 dark:bg-red-900/30 rounded-lg">
                 <IndianRupee className="w-5 h-5 text-red-600 dark:text-red-400" />
               </div>
             </div>
-            <p className="text-xs text-muted-foreground mt-2">Next due: Feb 15, 2024</p>
+            <p className="text-xs text-muted-foreground mt-2">
+              Paid: {formatCurrency(parentData.feeData.paidAmount)}
+            </p>
           </div>
 
           <div className="bg-card p-6 rounded-xl border shadow-sm">
             <div className="flex justify-between items-start">
               <div>
-                <p className="text-sm font-medium text-muted-foreground">Assignments</p>
-                <h3 className="text-2xl font-bold mt-2">4 Pending</h3>
+                <p className="text-sm font-medium text-muted-foreground">Leave Requests</p>
+                <h3 className="text-2xl font-bold mt-2">{parentData.childLeaves.length}</h3>
               </div>
               <div className="p-2 bg-yellow-100 dark:bg-yellow-900/30 rounded-lg">
-                <BookOpen className="w-5 h-5 text-yellow-600 dark:text-yellow-400" />
+                <FileText className="w-5 h-5 text-yellow-600 dark:text-yellow-400" />
               </div>
             </div>
-            <p className="text-xs text-muted-foreground mt-2">2 due this week</p>
+            <p className="text-xs text-muted-foreground mt-2">
+              {pendingLeaves} pending approval
+            </p>
           </div>
         </div>
 
         <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
-          {/* Today's Timetable */}
+          {/* Today's Live Timetable */}
           <div className="bg-card rounded-xl border shadow-sm p-6 lg:col-span-2">
-            <h3 className="font-semibold mb-4 flex items-center gap-2">
-              <Clock className="w-5 h-5 text-primary" />
-              Today's Timetable
-            </h3>
-            <div className="grid sm:grid-cols-2 gap-4">
-              {[
-                { time: '08:30 - 09:20', subject: 'Mathematics', teacher: 'Dr. Sharma', room: 'RM-204' },
-                { time: '09:20 - 10:10', subject: 'English', teacher: 'Ms. Wilson', room: 'RM-102' },
-                { time: '10:30 - 11:20', subject: 'Physics', teacher: 'Mr. Gupta', room: 'LAB-1' },
-                { time: '11:20 - 12:10', subject: 'History', teacher: 'Mrs. Patel', room: 'RM-305' },
-              ].map((item, i) => (
-                <div key={i} className="flex items-center gap-4 p-4 bg-muted/30 rounded-xl border border-border/50">
-                  <div className="text-center min-w-[100px] border-r border-border/50 pr-4">
-                    <p className="text-xs font-bold text-primary">{item.time}</p>
-                  </div>
-                  <div>
-                    <p className="font-bold text-sm">{item.subject}</p>
-                    <p className="text-xs text-muted-foreground">{item.teacher} • {item.room}</p>
-                  </div>
-                </div>
-              ))}
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="font-semibold flex items-center gap-2">
+                <Clock className="w-5 h-5 text-primary" />
+                Today&apos;s Timetable ({parentData.todayName})
+              </h3>
+              <button
+                type="button"
+                onClick={() => router.push('/dashboard/student/timetable')}
+                className="text-xs font-medium text-primary hover:underline"
+              >
+                Full Timetable →
+              </button>
             </div>
+            {parentData.todayTimetableSlots.length === 0 ? (
+              <div className="p-8 text-center text-sm text-muted-foreground border border-dashed rounded-xl">
+                {parentData.liveTimetable
+                  ? `No scheduled classes for ${parentData.todayName}.`
+                  : `No timetable published for ${parentData.studentClass || 'this class'} yet.`}
+              </div>
+            ) : (
+              <div className="grid sm:grid-cols-2 gap-4">
+                {parentData.todayTimetableSlots.map(({ timeSlot, cell }) => (
+                  <div
+                    key={timeSlot}
+                    className="flex items-center gap-4 p-4 bg-muted/30 rounded-xl border border-border/50"
+                  >
+                    <div className="text-center min-w-[100px] border-r border-border/50 pr-4">
+                      <p className="text-xs font-bold text-primary">{timeSlot}</p>
+                    </div>
+                    <div>
+                      <p className="font-bold text-sm">{cell.subject}</p>
+                      <p className="text-xs text-muted-foreground">
+                        {cell.type === 'BREAK'
+                          ? 'Interval'
+                          : cell.type === 'FREE'
+                            ? 'Free Period'
+                            : [cell.teacherName, cell.room].filter(Boolean).join(' • ') ||
+                              parentData.studentClass}
+                      </p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
-          {/* Recent Performance */}
+          {/* Parent & Child Details */}
           <div className="bg-card rounded-xl border shadow-sm p-6">
             <h3 className="font-semibold mb-4 flex items-center gap-2">
-              <Award className="w-5 h-5 text-orange-500" />
-              Recent Marks
+              <Users className="w-5 h-5 text-primary" />
+              Student &amp; Parent Info
             </h3>
-            <div className="space-y-4">
-              {[
-                { subject: 'Mathematics', score: '92/100', grade: 'A+' },
-                { subject: 'Science', score: '88/100', grade: 'A' },
-                { subject: 'English', score: '85/100', grade: 'A' },
-                { subject: 'Computer', score: '95/100', grade: 'O' },
-              ].map((item, i) => (
-                <div key={i} className="flex items-center justify-between p-3 hover:bg-muted/50 rounded-lg transition-colors border border-transparent hover:border-border">
-                  <div>
-                    <p className="font-medium text-sm">{item.subject}</p>
-                    <p className="text-xs text-muted-foreground">{item.score}</p>
-                  </div>
-                  <span className={cn(
-                    "w-8 h-8 flex items-center justify-center rounded-lg font-bold text-xs",
-                    item.grade === 'O' || item.grade === 'A+' ? "bg-green-100 text-green-700" : "bg-blue-100 text-blue-700"
-                  )}>
-                    {item.grade}
-                  </span>
-                </div>
-              ))}
-              <button className="w-full mt-2 py-2 text-xs font-medium text-primary hover:bg-primary/5 rounded-lg border border-dashed border-primary/30 transition-colors">
-                View Full Report Card
+            <div className="space-y-3 text-sm">
+              <div className="p-3 rounded-lg bg-muted/40">
+                <p className="text-xs text-muted-foreground">Student Name</p>
+                <p className="font-semibold">{parentData.studentName}</p>
+              </div>
+              <div className="p-3 rounded-lg bg-muted/40">
+                <p className="text-xs text-muted-foreground">Parent Name</p>
+                <p className="font-semibold">{parentData.parentName}</p>
+              </div>
+              <div className="p-3 rounded-lg bg-muted/40">
+                <p className="text-xs text-muted-foreground">Parent Email</p>
+                <p className="font-medium break-all">{parentData.parentEmail || '—'}</p>
+              </div>
+              <div className="p-3 rounded-lg bg-muted/40">
+                <p className="text-xs text-muted-foreground">Address</p>
+                <p className="font-medium">{parentData.address || '—'}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => router.push('/dashboard/student/profile')}
+                className="w-full mt-1 py-2 text-xs font-medium text-primary hover:bg-primary/5 rounded-lg border border-dashed border-primary/30 transition-colors"
+              >
+                View Full Profile
               </button>
             </div>
           </div>
         </div>
 
-        {/* Notices & Homework */}
+        {/* Recent Attendance & Class Homework */}
         <div className="grid gap-6 md:grid-cols-2">
           <div className="bg-card rounded-xl border shadow-sm p-6">
-            <h3 className="font-semibold mb-4 flex items-center gap-2">
-              <Bell className="w-5 h-5 text-red-500" />
-              Student Notices
-            </h3>
-            <div className="space-y-4">
-              <div className="p-4 border border-l-4 border-l-primary rounded-lg bg-primary/5">
-                <h4 className="font-bold text-sm">Library Books Return</h4>
-                <p className="text-xs text-muted-foreground mt-1">Please return all borrowed library books by Jan 15th to avoid late fees.</p>
-                <p className="text-[10px] text-muted-foreground mt-2">Today, 10:30 AM</p>
-              </div>
-              <div className="p-4 border rounded-lg">
-                <h4 className="font-bold text-sm">Sports Day Participation</h4>
-                <p className="text-xs text-muted-foreground mt-1">Students interested in 100m sprint, please register with the sports teacher.</p>
-                <p className="text-[10px] text-muted-foreground mt-2">Yesterday</p>
-              </div>
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="font-semibold flex items-center gap-2">
+                <Calendar className="w-5 h-5 text-primary" />
+                Recent Attendance
+              </h3>
+              <button
+                type="button"
+                onClick={() => router.push('/dashboard/student/attendance')}
+                className="text-xs font-medium text-primary hover:underline"
+              >
+                View All →
+              </button>
             </div>
+            {parentData.dailyAttendanceRows.length === 0 ? (
+              <p className="text-sm text-muted-foreground py-6 text-center border border-dashed rounded-xl">
+                No attendance marked for {parentData.studentName} yet.
+              </p>
+            ) : (
+              <div className="space-y-3">
+                {parentData.dailyAttendanceRows.slice(0, 5).map((row) => (
+                  <div
+                    key={row.date}
+                    className="flex items-center justify-between p-3 border rounded-xl"
+                  >
+                    <div>
+                      <p className="text-sm font-semibold">{row.formattedDate}</p>
+                      <p className="text-xs text-muted-foreground">{row.dayName}</p>
+                    </div>
+                    <div className="flex items-center gap-2 text-xs font-semibold">
+                      <span
+                        className={cn(
+                          'px-2 py-0.5 rounded-full',
+                          row.morning === 'PRESENT'
+                            ? 'bg-green-100 text-green-700'
+                            : row.morning === 'ABSENT'
+                              ? 'bg-red-100 text-red-700'
+                              : 'bg-muted text-muted-foreground'
+                        )}
+                      >
+                        AM: {row.morning || '—'}
+                      </span>
+                      <span
+                        className={cn(
+                          'px-2 py-0.5 rounded-full',
+                          row.evening === 'PRESENT'
+                            ? 'bg-green-100 text-green-700'
+                            : row.evening === 'ABSENT'
+                              ? 'bg-red-100 text-red-700'
+                              : 'bg-muted text-muted-foreground'
+                        )}
+                      >
+                        PM: {row.evening || '—'}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="bg-card rounded-xl border shadow-sm p-6">
-            <h3 className="font-semibold mb-4 flex items-center gap-2">
-              <CheckCircle className="w-5 h-5 text-purple-500" />
-              Homework / Tasks
-            </h3>
-            <div className="space-y-3">
-              {[
-                { title: 'Algebra Worksheet', subject: 'Mathematics', due: 'Tomorrow' },
-                { title: 'Newton laws Essay', subject: 'Physics', due: 'Jan 14' },
-                { title: 'Poetry Recitation', subject: 'English', due: 'Jan 15' },
-              ].map((hw, i) => (
-                <div key={i} className="flex items-center gap-3 p-3 border rounded-xl hover:bg-muted/30 transition-all cursor-pointer group">
-                  <div className="w-10 h-10 rounded-lg bg-muted flex items-center justify-center group-hover:bg-background transition-colors">
-                    <FileText className="w-5 h-5 text-muted-foreground" />
-                  </div>
-                  <div className="flex-1">
-                    <p className="text-sm font-semibold">{hw.title}</p>
-                    <p className="text-xs text-muted-foreground">{hw.subject} • Due {hw.due}</p>
-                  </div>
-                  <ArrowUpRight className="w-4 h-4 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity" />
-                </div>
-              ))}
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="font-semibold flex items-center gap-2">
+                <CheckCircle className="w-5 h-5 text-purple-500" />
+                Homework / Class Diary
+              </h3>
+              <button
+                type="button"
+                onClick={() => router.push('/dashboard/student/diary')}
+                className="text-xs font-medium text-primary hover:underline"
+              >
+                Open Diary →
+              </button>
             </div>
+            {parentData.classHomework.length === 0 ? (
+              <p className="text-sm text-muted-foreground py-6 text-center border border-dashed rounded-xl">
+                No homework posted for {parentData.studentClass || 'your class'} yet.
+              </p>
+            ) : (
+              <div className="space-y-3">
+                {parentData.classHomework.slice(0, 5).map((hw) => (
+                  <div
+                    key={hw.id}
+                    className="flex items-center gap-3 p-3 border rounded-xl hover:bg-muted/30 transition-all"
+                  >
+                    <div className="w-10 h-10 rounded-lg bg-muted flex items-center justify-center shrink-0">
+                      <FileText className="w-5 h-5 text-muted-foreground" />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-semibold truncate">{hw.title}</p>
+                      <p className="text-xs text-muted-foreground">
+                        {hw.subject} • {hw.date}
+                      </p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -288,15 +420,50 @@ export default function DashboardPage() {
 
   // Teacher Dashboard View
   if (user?.role === 'TEACHER') {
+    const teacherClass = user.assignedClass || 'Not Assigned';
+    const classNum = teacherClass.replace(/^Class\s+/i, '');
+    const classStudentsCount = scopedStudents.filter(
+      (s) =>
+        s.class === teacherClass ||
+        s.class.startsWith(`${classNum}-`) ||
+        s.class === classNum
+    ).length;
+
     return (
       <div className="space-y-6">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">Teacher Dashboard</h1>
-          <p className="text-muted-foreground">Welcome back, {user.firstName}! Here's your daily overview.</p>
+        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+          <div>
+            <h1 className="text-2xl font-bold tracking-tight">Teacher Dashboard</h1>
+            <p className="text-muted-foreground">
+              Welcome back, {user.firstName}! Here&apos;s your daily overview for {schoolName || user.tenant?.name || 'your school'}.
+            </p>
+          </div>
+          {user.assignedClass && (
+            <div className="bg-primary/10 px-4 py-2 rounded-lg border border-primary/20">
+              <p className="text-sm font-semibold text-primary">
+                Assigned Class: {user.assignedClass}
+              </p>
+            </div>
+          )}
         </div>
 
         {/* Teacher Stats */}
         <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-4">
+          <div className="bg-card p-6 rounded-xl border shadow-sm">
+            <div className="flex justify-between items-start">
+              <div>
+                <p className="text-sm font-medium text-muted-foreground">Assigned Class</p>
+                <h3 className="text-2xl font-bold mt-2">{teacherClass}</h3>
+              </div>
+              <div className="p-2 bg-purple-100 dark:bg-purple-900/30 rounded-lg">
+                <Users className="w-5 h-5 text-purple-600 dark:text-purple-400" />
+              </div>
+            </div>
+            <p className="text-xs text-muted-foreground mt-2">
+              {classStudentsCount} student{classStudentsCount === 1 ? '' : 's'} enrolled
+            </p>
+          </div>
+
           <div className="bg-card p-6 rounded-xl border shadow-sm">
             <div className="flex justify-between items-start">
               <div>
@@ -334,19 +501,6 @@ export default function DashboardPage() {
               </div>
             </div>
             <p className="text-xs text-muted-foreground mt-2">Awaiting approval</p>
-          </div>
-
-          <div className="bg-card p-6 rounded-xl border shadow-sm">
-            <div className="flex justify-between items-start">
-              <div>
-                <p className="text-sm font-medium text-muted-foreground">Today's Classes</p>
-                <h3 className="text-2xl font-bold mt-2">5</h3>
-              </div>
-              <div className="p-2 bg-purple-100 dark:bg-purple-900/30 rounded-lg">
-                <Users className="w-5 h-5 text-purple-600 dark:text-purple-400" />
-              </div>
-            </div>
-            <p className="text-xs text-muted-foreground mt-2">3 completed, 2 remaining</p>
           </div>
         </div>
 
@@ -411,61 +565,127 @@ export default function DashboardPage() {
 
 
 
-  const statCards = [
-    {
-      label: 'Total Students',
-      value: formatNumber(stats.totalStudents),
-      change: '+12',
-      trend: 'up',
-      icon: GraduationCap,
-      color: 'bg-blue-500',
-    },
-    {
-      label: 'Total Teachers',
-      value: formatNumber(stats.totalTeachers),
-      change: '+3',
-      trend: 'up',
-      icon: Users,
-      color: 'bg-orange-500',
-    },
-    {
-      label: 'Total Classes',
-      value: formatNumber(stats.totalClasses),
-      change: '0',
-      trend: 'neutral',
-      icon: BookOpen,
-      color: 'bg-purple-500',
-    },
-    {
-      label: 'Attendance Today',
-      value: `${stats.attendance}%`,
-      change: '+2.3%',
-      trend: 'up',
-      icon: Calendar,
-      color: 'bg-green-500',
-    },
-    // Always show revenue for Super Admin when campus selected, or Admin
-    ...(isAdmin || (isSuperAdmin && selectedCampus)
-      ? [
-        {
-          label: 'Total Revenue',
-          value: formatCurrency(stats.totalRevenue),
-          change: '+15%',
-          trend: 'up',
-          icon: IndianRupee,
-          color: 'bg-emerald-500',
-        },
-        {
-          label: 'Pending Fees',
-          value: formatCurrency(stats.pendingFees),
-          change: '-8%',
-          trend: 'down',
-          icon: IndianRupee,
-          color: 'bg-red-500',
-        },
-      ]
-      : []),
-  ];
+  const statCards = isPlatformOverview
+    ? [
+      {
+        label: 'Total Schools',
+        value: formatNumber(schools.length),
+        change: `${stats.activeSchools} active`,
+        trend: 'up',
+        icon: Building2,
+        color: 'bg-blue-500',
+      },
+      {
+        label: 'Active Schools',
+        value: formatNumber(stats.activeSchools),
+        change: `${schools.length} total`,
+        trend: 'up',
+        icon: CheckCircle,
+        color: 'bg-indigo-500',
+      },
+      {
+        label: 'School Admins',
+        value: formatNumber(schoolAdmins.length),
+        change: `${schoolAdmins.filter((a) => a.isActive).length} active`,
+        trend: 'up',
+        icon: ShieldCheck,
+        color: 'bg-purple-500',
+      },
+      {
+        label: 'Total Students',
+        value: formatNumber(stats.totalStudents),
+        change: 'All schools',
+        trend: 'up',
+        icon: GraduationCap,
+        color: 'bg-cyan-500',
+      },
+      {
+        label: 'Total Teachers',
+        value: formatNumber(stats.totalTeachers),
+        change: 'All schools',
+        trend: 'up',
+        icon: Users,
+        color: 'bg-orange-500',
+      },
+      {
+        label: 'Total Revenue',
+        value: formatCurrency(stats.totalRevenue),
+        change: 'Collected',
+        trend: 'up',
+        icon: IndianRupee,
+        color: 'bg-emerald-500',
+      },
+    ]
+    : [
+      ...(isModuleEnabled('students')
+        ? [
+          {
+            label: 'Total Students',
+            value: formatNumber(stats.totalStudents),
+            change: '+12',
+            trend: 'up',
+            icon: GraduationCap,
+            color: 'bg-blue-500',
+          },
+        ]
+        : []),
+      ...(isModuleEnabled('teachers')
+        ? [
+          {
+            label: 'Total Teachers',
+            value: formatNumber(stats.totalTeachers),
+            change: '+3',
+            trend: 'up',
+            icon: Users,
+            color: 'bg-orange-500',
+          },
+        ]
+        : []),
+      ...(isModuleEnabled('academics')
+        ? [
+          {
+            label: 'Total Classes',
+            value: formatNumber(stats.totalClasses),
+            change: '0',
+            trend: 'neutral',
+            icon: BookOpen,
+            color: 'bg-purple-500',
+          },
+        ]
+        : []),
+      ...(isModuleEnabled('attendance')
+        ? [
+          {
+            label: 'Attendance Today',
+            value: `${stats.attendance}%`,
+            change: '+2.3%',
+            trend: 'up',
+            icon: Calendar,
+            color: 'bg-green-500',
+          },
+        ]
+        : []),
+      ...((isAdmin || (isSuperAdmin && schoolId)) && isModuleEnabled('fees')
+        ? [
+          {
+            label: 'Total Revenue',
+            value: formatCurrency(stats.totalRevenue),
+            change: '+15%',
+            trend: 'up',
+            icon: IndianRupee,
+            color: 'bg-emerald-500',
+          },
+          {
+            label: 'Pending Fees',
+            value: formatCurrency(stats.pendingFees),
+            change: '-8%',
+            trend: 'down',
+            icon: IndianRupee,
+            color: 'bg-red-500',
+          },
+        ]
+        : []),
+    ];
 
   const recentActivities = [
     { type: 'enrollment', message: 'New student enrolled in Class 10-A', time: '2 mins ago' },
@@ -487,32 +707,44 @@ export default function DashboardPage() {
       {/* Welcome Header */}
       <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
         <div>
-          {isSuperAdmin && selectedCampus && (
+          {isSuperAdmin && schoolId && (
             <button
-              onClick={() => {
-                setSelectedCampus(null);
-                // Router replace will handle next tick via useEffect
-              }}
+              onClick={() => selectSchool(null)}
               className="mb-2 text-xs font-medium text-muted-foreground hover:text-primary transition-colors flex items-center gap-1"
             >
-              ← Switch Campus
+              ← Back to All Schools
             </button>
           )}
           <h1 className="text-3xl font-bold text-foreground">
-            {isSuperAdmin && selectedCampus ? selectedCampus.name : `Welcome back, ${user?.firstName}! 👋`}
+            {isPlatformOverview
+              ? `Super Admin Platform Overview`
+              : isSuperAdmin && schoolName
+                ? schoolName
+                : `Welcome back, ${user?.firstName}! 👋`}
           </h1>
           <p className="text-muted-foreground mt-1">
-            {isSuperAdmin && selectedCampus
-              ? `Viewing details for campus in ${selectedCampus.location}`
-
-              : `Here's what's happening at ${user?.tenant?.name || 'your school'} today.`}
+            {isPlatformOverview
+              ? 'Create schools, issue School Admin credentials, configure allowed modules, or select a school to view its data.'
+              : isSuperAdmin && currentSchool
+                ? `Viewing data for ${currentSchool.name} (${currentSchool.address}) • ${currentSchool.enabledModules.length}/${ALL_SCHOOL_MODULES.length} modules enabled`
+                : `Here's what's happening at ${schoolName || user?.tenant?.name || 'your school'} today.`}
           </p>
         </div>
         <div className="flex items-center gap-3">
-          <button className="px-4 py-2 bg-primary text-white rounded-lg hover:bg-primary/90 transition-colors flex items-center gap-2">
-            <Bell className="w-4 h-4" />
-            <span>3 New Alerts</span>
-          </button>
+          {isSuperAdmin ? (
+            <button
+              onClick={() => router.push('/dashboard/schools')}
+              className="px-4 py-2 bg-primary text-white rounded-lg hover:bg-primary/90 transition-colors flex items-center gap-2"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Manage Schools &amp; Admins</span>
+            </button>
+          ) : (
+            <button className="px-4 py-2 bg-primary text-white rounded-lg hover:bg-primary/90 transition-colors flex items-center gap-2">
+              <Bell className="w-4 h-4" />
+              <span>3 New Alerts</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -539,21 +771,111 @@ export default function DashboardPage() {
               ) : stat.trend === 'down' ? (
                 <ArrowDownRight className="w-4 h-4 text-red-500" />
               ) : null}
-              <span
-                className={cn(
-                  'text-sm font-medium',
-                  stat.trend === 'up' ? 'text-green-500' :
-                    stat.trend === 'down' ? 'text-red-500' :
-                      'text-muted-foreground'
-                )}
-              >
+              <span className="text-sm text-muted-foreground">
                 {stat.change}
               </span>
-              <span className="text-sm text-muted-foreground">from last month</span>
+              {!isPlatformOverview && (
+                <span className="text-sm text-muted-foreground">from last month</span>
+              )}
             </div>
           </div>
         ))}
       </div>
+
+      {/* Super Admin Schools Directory (when in Platform Overview) */}
+      {isPlatformOverview && (
+        <div className="card">
+          <div className="card-header flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h3 className="card-title text-lg">Schools Directory</h3>
+              <p className="card-description">
+                Select any school to inspect its live student, teacher, class, and fee data.
+              </p>
+            </div>
+            <button
+              onClick={() => router.push('/dashboard/schools')}
+              className="px-3 py-1.5 text-xs font-medium bg-primary/10 text-primary hover:bg-primary/20 rounded-lg transition-colors"
+            >
+              + Create School
+            </button>
+          </div>
+          <div className="card-content">
+            {schools.length === 0 ? (
+              <div className="text-center py-10 space-y-3">
+                <Building2 className="w-10 h-10 text-muted-foreground/50 mx-auto" />
+                <div>
+                  <p className="font-medium">No schools created yet</p>
+                  <p className="text-xs text-muted-foreground mt-1">
+                    Create your first school and School Admin credentials to get started.
+                  </p>
+                </div>
+                <button
+                  onClick={() => router.push('/dashboard/schools')}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-primary text-primary-foreground rounded-lg hover:bg-primary/90 transition-colors"
+                >
+                  <Plus className="w-4 h-4" />
+                  Create First School
+                </button>
+              </div>
+            ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {schools.map((school) => {
+                const schoolStudents = students.filter((s) => s.tenantId === school.id).length;
+                const schoolTeachers = allTeachers.filter((t) => t.tenantId === school.id).length;
+                const schoolAdminsCount = schoolAdmins.filter((a) => a.schoolId === school.id).length;
+                const enabledCount = (school.enabledModules || []).length;
+
+                return (
+                  <div
+                    key={school.id}
+                    className="rounded-xl border p-4 hover:border-primary/50 hover:shadow-sm transition-all flex flex-col justify-between gap-4 bg-background"
+                  >
+                    <div>
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <h4 className="font-semibold text-base">{school.name}</h4>
+                          <p className="text-xs text-muted-foreground mt-0.5">{school.address}</p>
+                        </div>
+                        <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-muted">
+                          {school.code}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-3 gap-2 mt-4 text-center">
+                        <div className="rounded-lg bg-muted/50 py-1.5 px-2">
+                          <p className="text-[11px] text-muted-foreground">Students</p>
+                          <p className="text-sm font-bold">{schoolStudents}</p>
+                        </div>
+                        <div className="rounded-lg bg-muted/50 py-1.5 px-2">
+                          <p className="text-[11px] text-muted-foreground">Teachers</p>
+                          <p className="text-sm font-bold">{schoolTeachers}</p>
+                        </div>
+                        <div className="rounded-lg bg-muted/50 py-1.5 px-2">
+                          <p className="text-[11px] text-muted-foreground">Admins</p>
+                          <p className="text-sm font-bold">{schoolAdminsCount}</p>
+                        </div>
+                      </div>
+
+                      <p className="mt-3 text-xs text-muted-foreground flex items-center gap-1.5">
+                        <Sliders className="w-3.5 h-3.5 text-primary" />
+                        {enabledCount} / {ALL_SCHOOL_MODULES.length} modules allowed
+                      </p>
+                    </div>
+
+                    <button
+                      onClick={() => selectSchool(school.id)}
+                      className="w-full py-2 text-xs font-medium bg-primary text-primary-foreground rounded-lg hover:bg-primary/90 transition-colors"
+                    >
+                      View School Data →
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Content Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -644,11 +966,13 @@ export default function DashboardPage() {
           <div className="card-content">
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
               {[
-                { label: 'Add Student', icon: GraduationCap, href: '/dashboard/students' },
-                { label: 'Add Teacher', icon: Users, href: '/dashboard/teachers' },
-                { label: 'Mark Attendance', icon: Calendar, href: '/dashboard/attendance' },
-                { label: 'Create Announcement', icon: Bell, href: '/dashboard/announcements' },
-              ].map((action, index) => (
+                { label: 'Add Student', icon: GraduationCap, href: '/dashboard/students', moduleKey: 'students' as const },
+                { label: 'Add Teacher', icon: Users, href: '/dashboard/teachers', moduleKey: 'teachers' as const },
+                { label: 'Mark Attendance', icon: Calendar, href: '/dashboard/attendance', moduleKey: 'attendance' as const },
+                { label: 'Create Announcement', icon: Bell, href: '/dashboard/announcements', moduleKey: 'announcements' as const },
+              ]
+                .filter((action) => isModuleEnabled(action.moduleKey))
+                .map((action, index) => (
                 <button
                   key={index}
                   onClick={() => router.push(action.href)}

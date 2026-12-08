@@ -5,47 +5,22 @@ import { Search, User, Phone, Mail, Calendar, MapPin, Plus, Eye, Pencil, Trash2,
 import { toast } from 'sonner';
 import { useRouter } from 'next/navigation';
 import { useIsSuperAdmin } from '@/stores/auth.store';
+import { useStudentStore, StudentRecord } from '@/stores/student.store';
+import { useActiveTenant } from '@/hooks/useActiveTenant';
+import { matchesTenantScope } from '@/stores/school.store';
 import { format } from 'date-fns';
 import { Calendar as CalendarUI } from '@/components/ui/calendar';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
 
-// Student type
-interface Student {
-  id: string;
-  admissionNo: string;
-  name: string;
-  class: string;
-  gender: string;
-  phone: string;
-  email: string;
-  dob: string;
-  bloodGroup: string;
-  fatherName: string;
-  motherName: string;
-  guardianName: string;
-  address: string;
-  status: string;
-}
-
-// Dummy student data
-const initialStudents: Student[] = [
-  { id: '1', admissionNo: 'STU2024001', name: 'Arjun Sharma', class: '10-A', gender: 'Male', phone: '+91 98765 43210', email: 'arjun.sharma@school.edu', dob: '2008-05-15', bloodGroup: 'O+', fatherName: 'Ramesh Sharma', motherName: 'Sita Sharma', guardianName: 'Ramesh Sharma', address: 'Green Park, New Delhi', status: 'Active' },
-  { id: '2', admissionNo: 'STU2024002', name: 'Priya Patel', class: '10-A', gender: 'Female', phone: '+91 98765 43211', email: 'priya.patel@school.edu', dob: '2008-07-22', bloodGroup: 'A+', fatherName: 'Suresh Patel', motherName: 'Meena Patel', guardianName: 'Suresh Patel', address: 'Connaught Place, Delhi', status: 'Active' },
-  { id: '3', admissionNo: 'STU2024003', name: 'Rahul Kumar', class: '9-B', gender: 'Male', phone: '+91 98765 43212', email: 'rahul.kumar@school.edu', dob: '2009-03-10', bloodGroup: 'B+', fatherName: 'Subhash Kumar', motherName: 'Anita Kumar', guardianName: 'Subhash Kumar', address: 'Karol Bagh, Delhi', status: 'Active' },
-  { id: '4', admissionNo: 'STU2024004', name: 'Sneha Singh', class: '10-B', gender: 'Female', phone: '+91 98765 43213', email: 'sneha.singh@school.edu', dob: '2008-11-05', bloodGroup: 'AB+', fatherName: 'Vijay Singh', motherName: 'Pooja Singh', guardianName: 'Vijay Singh', address: 'Rohini, Delhi', status: 'Active' },
-  { id: '5', admissionNo: 'STU2024005', name: 'Amit Verma', class: '9-A', gender: 'Male', phone: '+91 98765 43214', email: 'amit.verma@school.edu', dob: '2009-01-18', bloodGroup: 'O-', fatherName: 'Manoj Verma', motherName: 'Kiran Verma', guardianName: 'Manoj Verma', address: 'Dwarka, Delhi', status: 'Active' },
-  { id: '6', admissionNo: 'STU2024006', name: 'Neha Gupta', class: '10-A', gender: 'Female', phone: '+91 98765 43215', email: 'neha.gupta@school.edu', dob: '2008-09-30', bloodGroup: 'A-', fatherName: 'Sanjay Gupta', motherName: 'Rekha Gupta', guardianName: 'Sanjay Gupta', address: 'Pitampura, Delhi', status: 'Active' },
-  { id: '7', admissionNo: 'STU2024007', name: 'Vikram Reddy', class: '11-A', gender: 'Male', phone: '+91 98765 43216', email: 'vikram.reddy@school.edu', dob: '2007-06-12', bloodGroup: 'B-', fatherName: 'Prasad Reddy', motherName: 'Laxmi Reddy', guardianName: 'Prasad Reddy', address: 'Janakpuri, Delhi', status: 'Active' },
-  { id: '8', admissionNo: 'STU2024008', name: 'Anjali Mehta', class: '11-B', gender: 'Female', phone: '+91 98765 43217', email: 'anjali.mehta@school.edu', dob: '2007-12-25', bloodGroup: 'AB-', fatherName: 'Harish Mehta', motherName: 'Sarita Mehta', guardianName: 'Harish Mehta', address: 'Lajpat Nagar, Delhi', status: 'Active' },
-  { id: '9', admissionNo: 'STU2024009', name: 'Rohan Das', class: '12-A', gender: 'Male', phone: '+91 98765 43218', email: 'rohan.das@school.edu', dob: '2006-04-08', bloodGroup: 'O+', fatherName: 'Bimal Das', motherName: 'Tripti Das', guardianName: 'Bimal Das', address: 'Saket, Delhi', status: 'Active' },
-  { id: '10', admissionNo: 'STU2024010', name: 'Kavya Iyer', class: '12-B', gender: 'Female', phone: '+91 98765 43219', email: 'kavya.iyer@school.edu', dob: '2006-08-14', bloodGroup: 'A+', fatherName: 'Krishna Iyer', motherName: 'Radha Iyer', guardianName: 'Krishna Iyer', address: 'Vasant Kunj, Delhi', status: 'Active' },
-];
+type Student = StudentRecord;
 
 export default function StudentsPage() {
   const router = useRouter();
   const isSuperAdmin = useIsSuperAdmin();
-  const [students, setStudents] = useState(initialStudents);
+  const { schoolId } = useActiveTenant();
+  const { students: allStudents, addStudent, updateStudent, deleteStudent } = useStudentStore();
+  const students = allStudents.filter((s) => matchesTenantScope(s, schoolId));
   const [searchQuery, setSearchQuery] = useState('');
   const [filter, setFilter] = useState('ALL');
   const [showAddForm, setShowAddForm] = useState(false);
@@ -95,14 +70,13 @@ export default function StudentsPage() {
   // Handle add student
   const handleAddSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const newStudent: Student = {
-      id: Date.now().toString(),
+    addStudent({
       ...formData,
+      tenantId: schoolId || 'tenant-1',
       dob: formData.dob || '2010-01-01',
       bloodGroup: formData.bloodGroup || 'O+',
-      address: formData.address || 'New Entry, School Record'
-    };
-    setStudents([newStudent, ...students]);
+      address: formData.address || 'New Entry, School Record',
+    });
     setShowAddForm(false);
     resetFormData();
     toast.success('Student added successfully!');
@@ -139,12 +113,7 @@ export default function StudentsPage() {
       // Simulate API call
       await new Promise(resolve => setTimeout(resolve, 500));
 
-      const updatedStudents = students.map(s =>
-        s.id === selectedStudent.id
-          ? { ...s, ...formData }
-          : s
-      );
-      setStudents(updatedStudents);
+      updateStudent(selectedStudent.id, formData);
       setShowEditForm(false);
       setSelectedStudent(null);
       resetFormData();
@@ -171,7 +140,7 @@ export default function StudentsPage() {
   // Confirm and perform delete
   const confirmDelete = () => {
     if (studentToDelete) {
-      setStudents(students.filter(s => s.id !== studentToDelete));
+      deleteStudent(studentToDelete);
       toast.success('Student deleted successfully');
       setShowDeleteModal(false);
       setStudentToDelete(null);

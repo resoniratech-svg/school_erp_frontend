@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { useHomeworkStore } from '@/stores/homework.store';
 import { useAuthStore } from '@/stores/auth.store';
+import { TEACHER_CLASS_OPTIONS } from '@/stores/teacher.store';
 import { BookOpen, Calendar, Plus, Trash2, Edit, Save, X, CheckCircle2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { format } from 'date-fns';
@@ -31,6 +32,9 @@ export default function TeacherHomeworkPage() {
     const { homeworks, addHomework, updateHomework, deleteHomework } = useHomeworkStore();
     const [isAddingNew, setIsAddingNew] = useState(false);
     const [editingId, setEditingId] = useState<string | null>(null);
+    const availableClasses = user?.assignedClass
+        ? [user.assignedClass]
+        : [...TEACHER_CLASS_OPTIONS];
 
     const [formData, setFormData] = useState({
         date: format(new Date(), 'yyyy-MM-dd'),
@@ -38,7 +42,7 @@ export default function TeacherHomeworkPage() {
         title: '',
         content: '',
         type: 'Homework' as typeof HOMEWORK_TYPES[number],
-        class: CLASSES[0],
+        class: availableClasses[0],
         dueDate: '',
     });
 
@@ -65,7 +69,7 @@ export default function TeacherHomeworkPage() {
             title: '',
             content: '',
             type: 'Homework',
-            class: CLASSES[0],
+            class: availableClasses[0],
             dueDate: '',
         });
         setIsAddingNew(false);
@@ -94,7 +98,7 @@ export default function TeacherHomeworkPage() {
             title: '',
             content: '',
             type: 'Homework',
-            class: CLASSES[0],
+            class: availableClasses[0],
             dueDate: '',
         });
     };
@@ -163,7 +167,7 @@ export default function TeacherHomeworkPage() {
                                     className="w-full px-4 py-3 rounded-xl border bg-background focus:ring-2 focus:ring-purple-500 focus:outline-none"
                                     required
                                 >
-                                    {CLASSES.map(cls => (
+                                    {availableClasses.map(cls => (
                                         <option key={cls} value={cls}>{cls}</option>
                                     ))}
                                 </select>

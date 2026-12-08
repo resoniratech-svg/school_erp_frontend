@@ -20,12 +20,12 @@ export default function TeacherProfilePage() {
         lastName: user?.lastName || '',
         email: user?.email || '',
         phone: user?.phone || '',
-        employeeId: 'T-2024-001',
-        department: 'Mathematics',
-        designation: 'Senior Teacher',
+        employeeId: user?.id || 'T-2024-001',
+        department: user?.assignedClass || 'General',
+        designation: user?.assignedClass ? `${user.assignedClass} Teacher` : 'Class Teacher',
         qualification: 'M.Sc, B.Ed',
-        specialization: 'Algebra & Geometry',
-        teachingClasses: 'Class 9, Class 10',
+        specialization: user?.assignedClass || 'General',
+        teachingClasses: user?.assignedClass || 'Not Assigned',
         experience: '8 Years',
     });
 
