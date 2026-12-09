@@ -33,14 +33,6 @@ export const useTour = () => {
                     },
                 },
                 {
-                    element: '[data-tour="header-search"]',
-                    popover: {
-                        title: 'Global Search',
-                        description: 'Quickly find students, teachers, or classes from anywhere.',
-                        side: 'bottom',
-                    },
-                },
-                {
                     element: '[data-tour="header-theme"]',
                     popover: {
                         title: 'Theme Toggle',

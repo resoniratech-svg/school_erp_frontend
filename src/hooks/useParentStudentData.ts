@@ -15,7 +15,7 @@ import {
   useTimetableStore,
 } from '@/stores/timetable.store';
 import { useLeaveStore } from '@/stores/leave.store';
-import { useFeeStore } from '@/stores/fee.store';
+import { resolveStudentEffectiveFee, useFeeStore } from '@/stores/fee.store';
 import { useSubjectStore } from '@/stores/subject.store';
 import { useHomeworkStore } from '@/stores/homework.store';
 
@@ -41,7 +41,8 @@ export function useParentStudentData() {
   const { records: attendanceRecords } = useAttendanceStore();
   const { timetables } = useTimetableStore();
   const { persistedStudentLeaves } = useLeaveStore();
-  const { allStructures, allStudentFees, allPayments } = useFeeStore();
+  const { allStructures, allStudentFees, allPayments, studentFeeOverrides } =
+    useFeeStore();
   const { subjects } = useSubjectStore();
   const { homeworks } = useHomeworkStore();
 
@@ -253,25 +254,36 @@ export function useParentStudentData() {
     const studentPayments = allPayments.filter(
       (p) =>
         matchesTenantScope(p, schoolId) &&
-        ((admissionNo &&
-          p.admissionNumber?.toLowerCase() === admissionNo.toLowerCase()) ||
-          p.student.toLowerCase() === studentName.toLowerCase())
+        (p.studentId === studentId ||
+          (admissionNo &&
+            p.admissionNumber?.toLowerCase() === admissionNo.toLowerCase()) ||
+          (p.student.toLowerCase() === studentName.toLowerCase() &&
+            (!p.class || normalizeClassKey(p.class) === classKey)))
     );
+
+    const matchedOverride =
+      studentFeeOverrides.find(
+        (o) => o.studentId === studentId && matchesTenantScope(o, schoolId)
+      ) || null;
 
     const totalPaymentsMade = studentPayments
       .filter((p) => p.status === 'Success')
       .reduce((sum, p) => sum + (p.amount || 0), 0);
 
-    const totalAmount = matchedStudentFee?.totalFee ?? structureTotal;
-    const paidAmount = matchedStudentFee?.paidAmount ?? totalPaymentsMade;
-    const dueAmount =
-      matchedStudentFee?.balanceAmount ?? Math.max(0, totalAmount - paidAmount);
+    const fallbackBase = matchedStudentFee?.totalFee ?? structureTotal;
+    const effective = resolveStudentEffectiveFee(fallbackBase, matchedOverride);
+    const paidAmount = Math.max(matchedStudentFee?.paidAmount ?? 0, totalPaymentsMade);
+    const dueAmount = Math.max(0, effective.totalFee - paidAmount);
 
     return {
       structures: schoolStructures,
       studentFee: matchedStudentFee || null,
+      override: matchedOverride,
       payments: studentPayments,
-      totalAmount,
+      baseAmount: effective.baseFee,
+      discountAmount: effective.discountAmount,
+      discountReason: matchedOverride?.discountReason || '',
+      totalAmount: effective.totalFee,
       paidAmount,
       dueAmount,
     };
@@ -279,6 +291,7 @@ export function useParentStudentData() {
     allStructures,
     allStudentFees,
     allPayments,
+    studentFeeOverrides,
     schoolId,
     studentClass,
     classKey,
