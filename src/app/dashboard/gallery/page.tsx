@@ -17,18 +17,17 @@ import { toast } from 'sonner';
 import { GalleryAlbum, useGalleryStore } from '@/stores/gallery.store';
 import { useAuthStore, useIsSuperAdmin } from '@/stores/auth.store';
 import { useActiveTenant } from '@/hooks/useActiveTenant';
-import { matchesTenantScope } from '@/stores/school.store';
-import { TEACHER_CLASS_OPTIONS } from '@/stores/teacher.store';
-import { useClassStore } from '@/stores/class.store';
+import {
+  matchesTenantAndYearScope,
+  matchesTenantScope,
+} from '@/stores/school.store';
+import {
+  formatClassWithYear,
+  useResolvedTeacherClass,
+} from '@/hooks/useSchoolClasses';
 import { useStudentStore } from '@/stores/student.store';
 import { categories } from '@/data/gallery-data';
 import { Badge } from '@/components/ui/badge';
-
-function normalizeClassKey(value?: string | null): string {
-  const trimmed = (value || '').trim();
-  const match = trimmed.match(/^(?:class\s*)?(\d+)(?:\b|[-_\s]|$)/i);
-  return match ? `class-${match[1]}` : trimmed.toLowerCase();
-}
 
 const MAX_IMAGE_FILE_BYTES = 10 * 1024 * 1024;
 const MAX_IMAGE_DIMENSION = 1400;
@@ -97,8 +96,15 @@ export default function GalleryPage() {
   const { user } = useAuthStore();
   const isSuperAdmin = useIsSuperAdmin();
   const isTeacher = user?.role === 'TEACHER';
-  const { schoolId, schoolName } = useActiveTenant();
-  const { allClasses } = useClassStore();
+  const { schoolId, schoolName, academicYear } = useActiveTenant();
+  const {
+    assignedClass: teacherAssignedClass,
+    assignedClassWithYear: teacherAssignedClassWithYear,
+    classNames: availableClasses,
+    matchesClass,
+    formatClassLabel,
+  } = useResolvedTeacherClass();
+  const teacherAssignedClassLabel = teacherAssignedClassWithYear || teacherAssignedClass;
   const { students } = useStudentStore();
   const { albums: galleryData, addAlbum, deleteAlbum } = useGalleryStore();
 
@@ -121,35 +127,17 @@ export default function GalleryPage() {
   const [uploadedFiles, setUploadedFiles] = useState<SelectedUploadFile[]>([]);
   const [isUploading, setIsUploading] = useState(false);
 
-  const teacherAssignedClass = user?.assignedClass || '';
-  const teacherClassKey = normalizeClassKey(teacherAssignedClass);
-
-  // Available classes for School Admin dropdown
-  const availableClasses = useMemo(() => {
-    const list: string[] = [...TEACHER_CLASS_OPTIONS];
-    const seen = new Set(list.map((c) => normalizeClassKey(c)));
-    const customClasses = allClasses.filter((c) => matchesTenantScope(c, schoolId));
-    for (const c of customClasses) {
-      const key = normalizeClassKey(c.name);
-      if (!seen.has(key)) {
-        seen.add(key);
-        list.push(c.name);
-      }
-    }
-    return list;
-  }, [allClasses, schoolId]);
-
   // Enrolled parents/students in Teacher's assigned class
   const teacherClassStudents = useMemo(() => {
     if (!isTeacher || !teacherAssignedClass) return [];
     return students
       .filter(
         (s) =>
-          matchesTenantScope(s, schoolId) &&
-          normalizeClassKey(s.class) === teacherClassKey
+          matchesTenantAndYearScope(s, schoolId, academicYear) &&
+          matchesClass(s.class, teacherAssignedClass)
       )
       .sort((a, b) => a.name.localeCompare(b.name));
-  }, [isTeacher, teacherAssignedClass, teacherClassKey, students, schoolId]);
+  }, [isTeacher, teacherAssignedClass, matchesClass, students, schoolId, academicYear]);
 
   const clearUploadedFiles = (items: SelectedUploadFile[]) => {
     items.forEach((item) => URL.revokeObjectURL(item.previewUrl));
@@ -307,7 +295,7 @@ export default function GalleryPage() {
 
   const filteredGallery = useMemo(() => {
     return galleryData.filter((album) => {
-      if (!matchesTenantScope(album, schoolId)) return false;
+      if (!matchesTenantAndYearScope(album, schoolId, academicYear)) return false;
 
       // Teachers see albums targeting All Classes, their assigned class, or uploaded by them
       if (isTeacher) {
@@ -315,7 +303,7 @@ export default function GalleryPage() {
         const forAll = !album.targetClass || album.targetClass === 'ALL';
         const forMyClass =
           teacherAssignedClass &&
-          normalizeClassKey(album.targetClass) === teacherClassKey;
+          matchesClass(album.targetClass, teacherAssignedClass);
         if (!isOwn && !forAll && !forMyClass) return false;
       }
 
@@ -332,7 +320,7 @@ export default function GalleryPage() {
     isTeacher,
     user?.id,
     teacherAssignedClass,
-    teacherClassKey,
+    matchesClass,
     selectedCategory,
     searchQuery,
   ]);
@@ -347,7 +335,7 @@ export default function GalleryPage() {
     const classLabel =
       !album.targetClass || album.targetClass === 'ALL'
         ? 'All Classes'
-        : album.targetClass;
+        : formatClassWithYear(album.targetClass, album.academicYear || academicYear);
     if (album.uploadedByRole === 'TEACHER') {
       return album.targetStudentId && album.targetStudentId !== 'ALL'
         ? `${classLabel} • Parent: ${album.targetStudentLabel || 'Selected'}`
@@ -366,7 +354,7 @@ export default function GalleryPage() {
           <h1 className="text-3xl font-bold tracking-tight">Gallery</h1>
           <p className="text-muted-foreground mt-1">
             {isTeacher
-              ? `Share photos for ${teacherAssignedClass || 'your class'} with all or selected parents`
+              ? `Share photos for ${teacherAssignedClassLabel || 'your class'} with all or selected parents`
               : `Upload and share school event photos by class and parent visibility${schoolName ? ` at ${schoolName}` : ''}`}
           </p>
         </div>
@@ -540,7 +528,7 @@ export default function GalleryPage() {
                       <label className="text-sm font-semibold">Class</label>
                       <input
                         type="text"
-                        value={teacherAssignedClass}
+                        value={teacherAssignedClassLabel}
                         readOnly
                         disabled
                         className="w-full px-3 py-2 border rounded-lg bg-muted text-sm font-medium"
@@ -558,7 +546,7 @@ export default function GalleryPage() {
                         className="w-full px-3 py-2 border rounded-lg bg-background text-sm"
                       >
                         <option value="ALL">
-                          All Parents ({teacherAssignedClass})
+                          All Parents ({teacherAssignedClassLabel})
                         </option>
                         {teacherClassStudents.map((stu) => {
                           const pName =
@@ -590,7 +578,7 @@ export default function GalleryPage() {
                         <option value="ALL">All Classes</option>
                         {availableClasses.map((cls) => (
                           <option key={cls} value={cls}>
-                            {cls}
+                            {formatClassLabel(cls)}
                           </option>
                         ))}
                       </select>

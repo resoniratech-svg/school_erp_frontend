@@ -3,13 +3,24 @@
 import { useState, useEffect } from 'react';
 import { useAuthStore, useIsSuperAdmin, useIsAdmin } from '@/stores/auth.store';
 import { cn, formatNumber, formatCurrency } from '@/lib/utils';
-import { useSchoolStore, matchesTenantScope, ALL_SCHOOL_MODULES } from '@/stores/school.store';
+import {
+  useSchoolStore,
+  matchesAcademicYearScope,
+  matchesTenantAndYearScope,
+  matchesTenantScope,
+  ALL_SCHOOL_MODULES,
+  DEFAULT_ACADEMIC_YEAR,
+} from '@/stores/school.store';
 import { useActiveTenant } from '@/hooks/useActiveTenant';
 import { useStudentStore } from '@/stores/student.store';
 import { useTeacherStore } from '@/stores/teacher.store';
 import { useClassStore } from '@/stores/class.store';
 import { useFeeStore } from '@/stores/fee.store';
+import { useLeaveStore } from '@/stores/leave.store';
+import { useTimetableStore } from '@/stores/timetable.store';
+import { useAnnouncementStore } from '@/stores/announcement.store';
 import { useParentStudentData } from '@/hooks/useParentStudentData';
+import { useResolvedTeacherClass } from '@/hooks/useSchoolClasses';
 import {
   Users,
   GraduationCap,
@@ -45,12 +56,22 @@ export default function DashboardPage() {
   const isAdmin = useIsAdmin();
   const token = Cookies.get('accessToken');
   const { schools, schoolAdmins, selectSchool } = useSchoolStore();
-  const { schoolId, schoolName, isPlatformOverview, isModuleEnabled } = useActiveTenant();
+  const { schoolId, schoolName, academicYear, isPlatformOverview, isModuleEnabled } =
+    useActiveTenant();
   const { students } = useStudentStore();
   const { allTeachers } = useTeacherStore();
   const { allClasses } = useClassStore();
   const { allSummaries, allPayments } = useFeeStore();
+  const { persistedStudentLeaves } = useLeaveStore();
+  const { timetables } = useTimetableStore();
+  const { announcements } = useAnnouncementStore();
   const parentData = useParentStudentData();
+  const {
+    assignedClass: resolvedTeacherClass,
+    assignedClassWithYear: resolvedTeacherClassWithYear,
+    classNames: activeYearClassNames,
+    matchesClass,
+  } = useResolvedTeacherClass();
 
   // Fetch tenant statistics (optional live backend)
   const { data: tenantStats, isLoading: loadingTenantStats } = useQuery({
@@ -94,12 +115,16 @@ export default function DashboardPage() {
 
   const isLoading = loadingTenantStats || loadingStudentStats || loadingTenants;
 
-  const scopedStudents = students.filter((s) => matchesTenantScope(s, schoolId));
+  const scopedStudents = students.filter((s) =>
+    matchesTenantAndYearScope(s, schoolId, academicYear)
+  );
   const scopedTeachers = allTeachers.filter((t) => matchesTenantScope(t, schoolId));
-  const scopedClasses = allClasses.filter((c) => matchesTenantScope(c, schoolId));
+  const scopedClasses = allClasses.filter((c) =>
+    matchesTenantAndYearScope(c, schoolId, academicYear)
+  );
   const scopedSummaries = allSummaries.filter((s) => matchesTenantScope(s, schoolId));
   const scopedPayments = allPayments.filter(
-    (p) => matchesTenantScope(p, schoolId) && p.status === 'Success'
+    (p) => matchesTenantAndYearScope(p, schoolId, academicYear) && p.status === 'Success'
   );
 
   const computedRevenue =
@@ -112,7 +137,9 @@ export default function DashboardPage() {
   const stats = {
     totalStudents: studentStats?.totalStudents ?? tenantStats?.totalStudents ?? scopedStudents.length,
     totalTeachers: tenantStats?.totalTeachers ?? scopedTeachers.length,
-    totalClasses: tenantStats?.totalClasses ?? scopedClasses.length,
+    totalClasses:
+      tenantStats?.totalClasses ??
+      (activeYearClassNames.length > 0 ? activeYearClassNames.length : scopedClasses.length),
     totalRevenue: tenantStats?.totalRevenue ?? computedRevenue,
     attendance: studentStats?.attendanceRate ?? (scopedStudents.length > 0 ? 92 : 0),
     pendingFees: tenantStats?.pendingFees ?? computedPendingFees,
@@ -143,7 +170,7 @@ export default function DashboardPage() {
           </div>
           <div className="bg-primary/10 px-4 py-2 rounded-lg border border-primary/20">
             <p className="text-sm font-semibold text-primary">
-              Class: {parentData.studentClass || 'N/A'} | Roll No: {parentData.rollNo || 'N/A'}
+              Class: {parentData.studentClassWithYear || 'N/A'} | Roll No: {parentData.rollNo || 'N/A'}
               {parentData.admissionNo ? ` | Adm: ${parentData.admissionNo}` : ''}
             </p>
           </div>
@@ -190,7 +217,7 @@ export default function DashboardPage() {
             </div>
             <p className="text-xs text-muted-foreground mt-2">
               {parentData.studentClass
-                ? `Configured for ${parentData.studentClass}`
+                ? `Configured for ${parentData.studentClassWithYear}`
                 : 'Assigned class curriculum'}
             </p>
           </div>
@@ -248,7 +275,7 @@ export default function DashboardPage() {
               <div className="p-8 text-center text-sm text-muted-foreground border border-dashed rounded-xl">
                 {parentData.liveTimetable
                   ? `No scheduled classes for ${parentData.todayName}.`
-                  : `No timetable published for ${parentData.studentClass || 'this class'} yet.`}
+                  : `No timetable published for ${parentData.studentClassWithYear || 'this class'} yet.`}
               </div>
             ) : (
               <div className="grid sm:grid-cols-2 gap-4">
@@ -267,8 +294,7 @@ export default function DashboardPage() {
                           ? 'Interval'
                           : cell.type === 'FREE'
                             ? 'Free Period'
-                            : [cell.teacherName, cell.room].filter(Boolean).join(' • ') ||
-                              parentData.studentClass}
+                            : parentData.studentClassWithYear || 'Scheduled Class'}
                       </p>
                     </div>
                   </div>
@@ -390,7 +416,7 @@ export default function DashboardPage() {
             </div>
             {parentData.classHomework.length === 0 ? (
               <p className="text-sm text-muted-foreground py-6 text-center border border-dashed rounded-xl">
-                No homework posted for {parentData.studentClass || 'your class'} yet.
+                No homework posted for {parentData.studentClassWithYear || 'your class'} yet.
               </p>
             ) : (
               <div className="space-y-3">
@@ -420,14 +446,113 @@ export default function DashboardPage() {
 
   // Teacher Dashboard View
   if (user?.role === 'TEACHER') {
-    const teacherClass = user.assignedClass || 'Not Assigned';
-    const classNum = teacherClass.replace(/^Class\s+/i, '');
-    const classStudentsCount = scopedStudents.filter(
-      (s) =>
-        s.class === teacherClass ||
-        s.class.startsWith(`${classNum}-`) ||
-        s.class === classNum
-    ).length;
+    const teacherClass = resolvedTeacherClass;
+
+    const classStudentsCount = teacherClass
+      ? scopedStudents.filter((s) => matchesClass(s.class, teacherClass)).length
+      : 0;
+
+    // Real Pending Student Leave Requests for Teacher's Class
+    const pendingStudentLeavesCount = persistedStudentLeaves.filter((l) => {
+      if (schoolId && l.tenantId && l.tenantId !== schoolId) return false;
+      if (!matchesAcademicYearScope(l, academicYear)) return false;
+      if (l.status !== 'PENDING') return false;
+      if (!teacherClass) return false;
+      return matchesClass(l.className, teacherClass);
+    }).length;
+
+    // Real Today's Timetable Schedule for Teacher's Class
+    const nowDate = new Date();
+    const todayName = nowDate.toLocaleDateString('en-US', { weekday: 'long' });
+    const classTimetable = teacherClass
+      ? timetables.find(
+          (t) =>
+            matchesTenantAndYearScope(t, schoolId, academicYear) &&
+            matchesClass(t.className, teacherClass)
+        ) ||
+        (academicYear === DEFAULT_ACADEMIC_YEAR
+          ? timetables.find(
+              (t) =>
+                matchesTenantScope(t, schoolId) &&
+                !t.academicYear &&
+                matchesClass(t.className, teacherClass)
+            )
+          : undefined)
+      : undefined;
+
+    const nowMinutes = nowDate.getHours() * 60 + nowDate.getMinutes();
+    const parseSlotMinutes = (timePart: string, prevHours?: number): number | null => {
+      const m = timePart.trim().match(/^(\d{1,2}):(\d{2})(?:\s*(AM|PM))?$/i);
+      if (!m) return null;
+      let hours = Number.parseInt(m[1], 10);
+      const mins = Number.parseInt(m[2], 10);
+      const meridiem = m[3]?.toUpperCase();
+      if (meridiem === 'PM' && hours < 12) hours += 12;
+      else if (meridiem === 'AM' && hours === 12) hours = 0;
+      else if (!meridiem && prevHours !== undefined && hours < prevHours && hours <= 7) {
+        hours += 12;
+      } else if (!meridiem && hours >= 1 && hours <= 6) {
+        hours += 12;
+      }
+      return hours * 60 + mins;
+    };
+
+    const todayScheduleSlots = (classTimetable?.timeSlots || [])
+      .map((slot) => {
+        const cell = classTimetable?.grid?.[todayName]?.[slot];
+        if (!cell) return null;
+        const [rawStart = '', rawEnd = ''] = slot.split('-');
+        const startMins = parseSlotMinutes(rawStart);
+        const endMins = parseSlotMinutes(
+          rawEnd,
+          startMins !== null ? Math.floor(startMins / 60) : undefined
+        );
+        let status: 'Completed' | 'In Progress' | 'Upcoming' = 'Upcoming';
+        if (endMins !== null && nowMinutes >= endMins) {
+          status = 'Completed';
+        } else if (
+          startMins !== null &&
+          endMins !== null &&
+          nowMinutes >= startMins &&
+          nowMinutes < endMins
+        ) {
+          status = 'In Progress';
+        }
+        return { timeSlot: slot, cell, status };
+      })
+      .filter(
+        (
+          item
+        ): item is {
+          timeSlot: string;
+          cell: NonNullable<typeof classTimetable>['grid'][string][string];
+          status: 'Completed' | 'In Progress' | 'Upcoming';
+        } => Boolean(item)
+      );
+
+    // Real Recent Announcements / Notices visible to Teacher
+    const recentNotices = announcements
+      .filter((a) => {
+        if (!matchesTenantAndYearScope(a, schoolId, academicYear)) return false;
+        if (a.authorId && a.authorId === user.id) return true;
+        if (a.authorRole === 'TEACHER') {
+          return (
+            Boolean(teacherClass) &&
+            matchesClass(a.targetClass, teacherClass)
+          );
+        }
+        if (!a.targetClass || a.targetClass === 'ALL') return true;
+        return (
+          Boolean(teacherClass) &&
+          matchesClass(a.targetClass, teacherClass)
+        );
+      })
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .slice(0, 5);
+
+    const displayName =
+      [user.firstName, user.lastName].filter(Boolean).join(' ').trim() ||
+      'Teacher';
 
     return (
       <div className="space-y-6">
@@ -435,25 +560,28 @@ export default function DashboardPage() {
           <div>
             <h1 className="text-2xl font-bold tracking-tight">Teacher Dashboard</h1>
             <p className="text-muted-foreground">
-              Welcome back, {user.firstName}! Here&apos;s your daily overview for {schoolName || user.tenant?.name || 'your school'}.
+              Welcome back, {displayName}! Here&apos;s your daily overview for{' '}
+              {schoolName || user.tenant?.name || 'your school'}.
             </p>
           </div>
-          {user.assignedClass && (
+          {teacherClass && (
             <div className="bg-primary/10 px-4 py-2 rounded-lg border border-primary/20">
               <p className="text-sm font-semibold text-primary">
-                Assigned Class: {user.assignedClass}
+                Assigned Class: {resolvedTeacherClassWithYear || teacherClass}
               </p>
             </div>
           )}
         </div>
 
-        {/* Teacher Stats */}
-        <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-4">
+        {/* Real Teacher Stats */}
+        <div className="grid gap-6 md:grid-cols-2">
           <div className="bg-card p-6 rounded-xl border shadow-sm">
             <div className="flex justify-between items-start">
               <div>
                 <p className="text-sm font-medium text-muted-foreground">Assigned Class</p>
-                <h3 className="text-2xl font-bold mt-2">{teacherClass}</h3>
+                <h3 className="text-2xl font-bold mt-2">
+                  {resolvedTeacherClassWithYear || teacherClass || 'Not Assigned'}
+                </h3>
               </div>
               <div className="p-2 bg-purple-100 dark:bg-purple-900/30 rounded-lg">
                 <Users className="w-5 h-5 text-purple-600 dark:text-purple-400" />
@@ -464,97 +592,110 @@ export default function DashboardPage() {
             </p>
           </div>
 
-          <div className="bg-card p-6 rounded-xl border shadow-sm">
-            <div className="flex justify-between items-start">
-              <div>
-                <p className="text-sm font-medium text-muted-foreground">My Attendance</p>
-                <h3 className="text-2xl font-bold mt-2">95%</h3>
-              </div>
-              <div className="p-2 bg-green-100 dark:bg-green-900/30 rounded-lg">
-                <CheckCircle className="w-5 h-5 text-green-600 dark:text-green-400" />
-              </div>
-            </div>
-            <p className="text-xs text-muted-foreground mt-2">Present 22/23 days</p>
-          </div>
-
-          <div className="bg-card p-6 rounded-xl border shadow-sm">
-            <div className="flex justify-between items-start">
-              <div>
-                <p className="text-sm font-medium text-muted-foreground">Leave Balance</p>
-                <h3 className="text-2xl font-bold mt-2">8</h3>
-              </div>
-              <div className="p-2 bg-blue-100 dark:bg-blue-900/30 rounded-lg">
-                <FileText className="w-5 h-5 text-blue-600 dark:text-blue-400" />
-              </div>
-            </div>
-            <p className="text-xs text-muted-foreground mt-2">Available leaves this year</p>
-          </div>
-
-          <div className="bg-card p-6 rounded-xl border shadow-sm">
+          <button
+            type="button"
+            onClick={() => router.push('/dashboard/teacher/student-leaves')}
+            className="bg-card p-6 rounded-xl border shadow-sm text-left hover:border-primary/40 transition-colors"
+          >
             <div className="flex justify-between items-start">
               <div>
                 <p className="text-sm font-medium text-muted-foreground">Pending Requests</p>
-                <h3 className="text-2xl font-bold mt-2">1</h3>
+                <h3 className="text-2xl font-bold mt-2">{pendingStudentLeavesCount}</h3>
               </div>
               <div className="p-2 bg-yellow-100 dark:bg-yellow-900/30 rounded-lg">
                 <Clock className="w-5 h-5 text-yellow-600 dark:text-yellow-400" />
               </div>
             </div>
-            <p className="text-xs text-muted-foreground mt-2">Awaiting approval</p>
-          </div>
+            <p className="text-xs text-muted-foreground mt-2">
+              {pendingStudentLeavesCount === 1
+                ? 'Student leave awaiting approval'
+                : 'Student leaves awaiting approval'}
+            </p>
+          </button>
         </div>
 
-        {/* Recent Activity / Schedule */}
+        {/* Real Today's Schedule & Recent Notices */}
         <div className="grid gap-6 md:grid-cols-2">
           <div className="bg-card rounded-xl border shadow-sm p-6">
-            <h3 className="font-semibold mb-4">Today's Schedule</h3>
-            <div className="space-y-4">
-              {[
-                { time: '09:00 AM', class: 'Class 10-A', subject: 'Mathematics', status: 'Completed' },
-                { time: '10:00 AM', class: 'Class 9-B', subject: 'Algebra', status: 'Completed' },
-                { time: '11:30 AM', class: 'Class 8-A', subject: 'Geometry', status: 'In Progress' },
-                { time: '02:00 PM', class: 'Class 10-B', subject: 'Mathematics', status: 'Upcoming' },
-              ].map((item, i) => (
-                <div key={i} className="flex items-center justify-between p-3 bg-muted/50 rounded-lg">
-                  <div className="flex items-center gap-3">
-                    <div className="p-2 bg-primary/10 rounded-full text-xs font-bold text-primary">
-                      {item.time}
-                    </div>
-                    <div>
-                      <p className="font-medium text-sm">{item.subject}</p>
-                      <p className="text-xs text-muted-foreground">{item.class}</p>
-                    </div>
-                  </div>
-                  <span className="text-xs px-2 py-1 rounded-full bg-background border">
-                    {item.status}
-                  </span>
-                </div>
-              ))}
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="font-semibold">Today&apos;s Schedule ({todayName})</h3>
+              <button
+                type="button"
+                onClick={() => router.push('/dashboard/teacher/timetable')}
+                className="text-xs font-medium text-primary hover:underline"
+              >
+                Timetable →
+              </button>
             </div>
+            {todayScheduleSlots.length === 0 ? (
+              <div className="p-8 text-center text-sm text-muted-foreground border border-dashed rounded-xl">
+                {classTimetable
+                  ? `No scheduled classes for ${todayName}.`
+                  : `No timetable published for ${resolvedTeacherClassWithYear || teacherClass || 'your class'} yet.`}
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {todayScheduleSlots.map(({ timeSlot, cell, status }) => (
+                  <div
+                    key={timeSlot}
+                    className="flex items-center justify-between p-3 bg-muted/50 rounded-lg gap-3"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="px-2.5 py-1.5 bg-primary/10 rounded-lg text-xs font-bold text-primary shrink-0">
+                        {timeSlot}
+                      </div>
+                      <div className="min-w-0">
+                        <p className="font-medium text-sm truncate">{cell.subject}</p>
+                        <p className="text-xs text-muted-foreground truncate">
+                          {cell.type === 'BREAK'
+                            ? 'Break Interval'
+                            : cell.type === 'FREE'
+                              ? 'Free Period'
+                              : resolvedTeacherClassWithYear || teacherClass}
+                        </p>
+                      </div>
+                    </div>
+                    <span className="text-xs px-2 py-1 rounded-full bg-background border shrink-0">
+                      {status}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="bg-card rounded-xl border shadow-sm p-6">
-            <h3 className="font-semibold mb-4">Recent Notices</h3>
-            <div className="space-y-4">
-              <div className="p-4 border rounded-lg">
-                <div className="flex justify-between items-start mb-2">
-                  <h4 className="font-medium text-sm">Staff Meeting</h4>
-                  <span className="text-xs text-muted-foreground">Today</span>
-                </div>
-                <p className="text-xs text-muted-foreground">
-                  Monthly staff meeting at 3:30 PM in the Conference Hall.
-                </p>
-              </div>
-              <div className="p-4 border rounded-lg">
-                <div className="flex justify-between items-start mb-2">
-                  <h4 className="font-medium text-sm">Exam Schedule</h4>
-                  <span className="text-xs text-muted-foreground">Yesterday</span>
-                </div>
-                <p className="text-xs text-muted-foreground">
-                  Mid-term examination schedule has been finalized. Please check your email.
-                </p>
-              </div>
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="font-semibold">Recent Notices</h3>
+              <button
+                type="button"
+                onClick={() => router.push('/dashboard/teacher/announcements')}
+                className="text-xs font-medium text-primary hover:underline"
+              >
+                Announcements →
+              </button>
             </div>
+            {recentNotices.length === 0 ? (
+              <div className="p-8 text-center text-sm text-muted-foreground border border-dashed rounded-xl">
+                No announcements published for {resolvedTeacherClassWithYear || teacherClass || 'your class'} yet.
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {recentNotices.map((notice) => (
+                  <div key={notice.id} className="p-4 border rounded-lg">
+                    <div className="flex justify-between items-start gap-2 mb-1.5">
+                      <h4 className="font-medium text-sm">{notice.title}</h4>
+                      <span className="text-xs text-muted-foreground shrink-0">
+                        {notice.date}
+                      </span>
+                    </div>
+                    <p className="text-xs text-muted-foreground line-clamp-2">
+                      {notice.content}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       </div>

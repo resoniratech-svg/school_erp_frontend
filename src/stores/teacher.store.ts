@@ -3,7 +3,90 @@ import { persist, createJSONStorage } from 'zustand/middleware';
 import { Teacher } from '@/types/teacher.types';
 import { teacherService } from '@/services/teacher.service';
 import { getActiveTenantScope } from '@/hooks/useActiveTenant';
-import { matchesTenantScope } from '@/stores/school.store';
+import {
+  DEFAULT_ACADEMIC_YEAR,
+  matchesTenantScope,
+  normalizeAcademicYear,
+} from '@/stores/school.store';
+
+export function getTeacherClassForYear(
+  teacher:
+    | {
+        assignedClass?: string | null;
+        assignedClassByYear?: Record<string, string>;
+      }
+    | null
+    | undefined,
+  academicYear?: string | null
+): string {
+  if (!teacher) return '';
+  const year = normalizeAcademicYear(academicYear) || DEFAULT_ACADEMIC_YEAR;
+  if (
+    teacher.assignedClassByYear &&
+    teacher.assignedClassByYear[year] !== undefined
+  ) {
+    return teacher.assignedClassByYear[year];
+  }
+  return year === DEFAULT_ACADEMIC_YEAR ? teacher.assignedClass || '' : '';
+}
+
+export function getTeacherPrimaryClassEntry(
+  teacher:
+    | {
+        assignedClass?: string | null;
+        assignedClassByYear?: Record<string, string>;
+      }
+    | null
+    | undefined,
+  preferredYear?: string | null
+): { className: string; academicYear: string } | null {
+  if (!teacher) return null;
+  const prefYear = normalizeAcademicYear(preferredYear) || DEFAULT_ACADEMIC_YEAR;
+  const direct = getTeacherClassForYear(teacher, prefYear);
+  if (direct) {
+    return { className: direct, academicYear: prefYear };
+  }
+  const entries = Object.entries(teacher.assignedClassByYear || {}).filter(
+    ([, cls]) => Boolean((cls || '').trim())
+  );
+  if (entries.length > 0) {
+    const [yr, cls] = entries[0];
+    return { className: cls, academicYear: normalizeAcademicYear(yr) || yr };
+  }
+  if (teacher.assignedClass) {
+    return { className: teacher.assignedClass, academicYear: DEFAULT_ACADEMIC_YEAR };
+  }
+  return null;
+}
+
+export function encodeClassYearValue(
+  className: string,
+  academicYear?: string | null
+): string {
+  const cleanCls = className.trim();
+  const cleanYear = normalizeAcademicYear(academicYear) || DEFAULT_ACADEMIC_YEAR;
+  return `${cleanCls}:::${cleanYear}`;
+}
+
+export function decodeClassYearValue(
+  rawValue: string,
+  fallbackYear?: string | null
+): { className: string; academicYear: string } {
+  const parts = (rawValue || '').split(':::');
+  if (parts.length === 2) {
+    return {
+      className: parts[0].trim(),
+      academicYear:
+        normalizeAcademicYear(parts[1]) ||
+        normalizeAcademicYear(fallbackYear) ||
+        DEFAULT_ACADEMIC_YEAR,
+    };
+  }
+  return {
+    className: (rawValue || '').trim(),
+    academicYear: normalizeAcademicYear(fallbackYear) || DEFAULT_ACADEMIC_YEAR,
+  };
+}
 
 export const TEACHER_CLASS_OPTIONS = [
   'Class 1',
@@ -40,6 +123,17 @@ interface TeacherState {
   setSearch: (query: string) => void;
   setStatusFilter: (status: string) => void;
   selectTeacher: (id: string | null) => void;
+  renameAssignedClassForTenant: (
+    schoolId: string | null,
+    matchKeys: string[],
+    newClassName: string,
+    academicYear?: string | null
+  ) => void;
+  assignTeacherClassForYear: (
+    id: string,
+    className: string,
+    academicYear?: string | null
+  ) => void;
 }
 
 function applyTeacherFilters(
@@ -94,7 +188,8 @@ export const useTeacherStore = create<TeacherState>()(
       },
 
       addTeacher: (teacherInput) => {
-        const { schoolId } = getActiveTenantScope();
+        const { schoolId, academicYear } = getActiveTenantScope();
+        const year = normalizeAcademicYear(academicYear) || DEFAULT_ACADEMIC_YEAR;
         const normalizedEmail = teacherInput.email.trim().toLowerCase();
         const duplicate = get().allTeachers.some(
           (t) => t.email.toLowerCase() === normalizedEmail
@@ -103,9 +198,18 @@ export const useTeacherStore = create<TeacherState>()(
           throw new Error(`A teacher account with email "${normalizedEmail}" already exists`);
         }
 
+        const assignedMap =
+          teacherInput.assignedClassByYear ||
+          (teacherInput.assignedClass
+            ? { [year]: teacherInput.assignedClass }
+            : undefined);
+
         const newTeacher: Teacher = {
           ...teacherInput,
           email: normalizedEmail,
+          assignedClass:
+            year === DEFAULT_ACADEMIC_YEAR ? teacherInput.assignedClass : undefined,
+          assignedClassByYear: assignedMap,
           id: `tch-${Date.now()}`,
           tenantId: teacherInput.tenantId || schoolId || 'tenant-1',
         };
@@ -160,6 +264,66 @@ export const useTeacherStore = create<TeacherState>()(
         });
       },
 
+      renameAssignedClassForTenant: (schoolId, matchKeys, newClassName, academicYear) => {
+        const year =
+          normalizeAcademicYear(academicYear) ||
+          getActiveTenantScope().academicYear ||
+          DEFAULT_ACADEMIC_YEAR;
+        const keySet = new Set(matchKeys.map((k) => k.trim().toLowerCase()));
+        const normalizeCls = (v?: string | null) => {
+          const t = (v || '').trim();
+          const m = t.match(/^(?:class\s*|cls-?)?(\d+)(?:\b|[-_\s]|$)/i);
+          return m ? `class-${m[1]}` : t.toLowerCase();
+        };
+        set((state) => {
+          const updatedAll = state.allTeachers.map((t) => {
+            if (!matchesTenantScope(t, schoolId)) return t;
+            const currentCls = getTeacherClassForYear(t, year);
+            const k = normalizeCls(currentCls);
+            if (!keySet.has(k)) return t;
+            return {
+              ...t,
+              assignedClass:
+                year === DEFAULT_ACADEMIC_YEAR ? newClassName : t.assignedClass,
+              assignedClassByYear: {
+                ...(t.assignedClassByYear || {}),
+                [year]: newClassName,
+              },
+            };
+          });
+          return {
+            allTeachers: updatedAll,
+            teachers: applyTeacherFilters(updatedAll, state.filters, schoolId),
+          };
+        });
+      },
+
+      assignTeacherClassForYear: (id, className, academicYear) => {
+        const { schoolId, academicYear: activeYear } = getActiveTenantScope();
+        const year =
+          normalizeAcademicYear(academicYear) ||
+          activeYear ||
+          DEFAULT_ACADEMIC_YEAR;
+        set((state) => {
+          const updatedAll = state.allTeachers.map((t) => {
+            if (t.id !== id) return t;
+            return {
+              ...t,
+              assignedClass:
+                year === DEFAULT_ACADEMIC_YEAR ? className : t.assignedClass,
+              assignedClassByYear: {
+                ...(t.assignedClassByYear || {}),
+                [year]: className,
+              },
+            };
+          });
+          return {
+            allTeachers: updatedAll,
+            teachers: applyTeacherFilters(updatedAll, state.filters, schoolId),
+          };
+        });
+      },
+
       setSearch: (query) => {
         set((state) => ({ filters: { ...state.filters, search: query } }));
         get().fetchTeachers();
@@ -193,20 +357,16 @@ export const useTeacherStore = create<TeacherState>()(
     }),
     {
       name: 'school-erp-teachers',
-      version: 2,
-      migrate: (persistedState: any, version: number) => {
-        if (!persistedState || !Array.isArray(persistedState.allTeachers)) {
-          return persistedState;
+      version: 3,
+      migrate: (_persistedState: any, version: number) => {
+        if (version < 3) {
+          return {
+            allTeachers: [],
+            teachers: [],
+            selectedTeacher: null,
+          };
         }
-        return {
-          ...persistedState,
-          allTeachers:
-            version < 2
-              ? persistedState.allTeachers.filter(
-                  (t: any) => t.tenantId !== 'tenant-1' && t.tenantId !== 'tenant-2'
-                )
-              : persistedState.allTeachers,
-        };
+        return _persistedState;
       },
       storage: createJSONStorage(() => localStorage),
       partialize: (state) => ({

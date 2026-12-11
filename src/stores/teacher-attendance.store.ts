@@ -70,7 +70,13 @@ export const useTeacherAttendanceStore = create<TeacherAttendanceState>()(
     }),
     {
       name: 'school-erp-teacher-attendance',
-      version: 1,
+      version: 2,
+      migrate: (persistedState: any, version: number) => {
+        if (version < 2) {
+          return { records: [] };
+        }
+        return persistedState;
+      },
       storage: createJSONStorage(() => localStorage),
     }
   )

@@ -5,6 +5,7 @@
 
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
+import { getActiveTenantScope } from '@/hooks/useActiveTenant';
 
 // ===========================================
 // 📋 TYPES
@@ -12,6 +13,7 @@ import { persist, createJSONStorage } from 'zustand/middleware';
 
 export interface Homework {
     id: string;
+    academicYear?: string;
     date: string;
     subject: string;
     title: string;
@@ -56,8 +58,10 @@ export const useHomeworkStore = create<HomeworkState & HomeworkActions>()(
 
             // Actions
             addHomework: (homework) => {
+                const { academicYear } = getActiveTenantScope();
                 const newHomework: Homework = {
                     ...homework,
+                    academicYear: homework.academicYear || academicYear,
                     id: `HW-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
                     createdAt: new Date().toISOString(),
                     updatedAt: new Date().toISOString(),

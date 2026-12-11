@@ -3,7 +3,15 @@
 import { useMemo, useState } from 'react';
 import { useAuthStore } from '@/stores/auth.store';
 import { useActiveTenant } from '@/hooks/useActiveTenant';
-import { matchesTenantScope, useSchoolStore } from '@/stores/school.store';
+import {
+  formatClassWithYear,
+  useResolvedTeacherClass,
+} from '@/hooks/useSchoolClasses';
+import {
+  matchesTenantAndYearScope,
+  matchesTenantScope,
+  useSchoolStore,
+} from '@/stores/school.store';
 import { useStudentStore, StudentRecord } from '@/stores/student.store';
 import { useTeacherStore } from '@/stores/teacher.store';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
@@ -42,29 +50,22 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 
-function normalizeClassNumber(value?: string | null): string {
-  const trimmed = (value || '').trim();
-  const match = trimmed.match(/^(?:class\s*)?(\d+)(?:\b|[-_\s]|$)/i);
-  return match ? match[1] : trimmed.toLowerCase();
-}
-
 export default function TeacherAddStudentPage() {
   const { user } = useAuthStore();
-  const { schoolId, schoolName } = useActiveTenant();
+  const { schoolId, schoolName, academicYear } = useActiveTenant();
+  const { assignedClass, assignedClassWithYear, matchesClass } = useResolvedTeacherClass();
+  const assignedClassLabel = assignedClassWithYear || assignedClass;
   const { schoolAdmins } = useSchoolStore();
   const { allTeachers } = useTeacherStore();
   const { students, addStudent, updateStudent, resetParentPassword, deleteStudent } = useStudentStore();
 
-  const assignedClass = user?.assignedClass || '';
-  const targetClassKey = useMemo(() => normalizeClassNumber(assignedClass), [assignedClass]);
-
   const classStudents = useMemo(() => {
     if (!assignedClass) return [];
     return students.filter((s) => {
-      if (!matchesTenantScope(s, schoolId)) return false;
-      return normalizeClassNumber(s.class) === targetClassKey;
+      if (!matchesTenantAndYearScope(s, schoolId, academicYear)) return false;
+      return matchesClass(s.class, assignedClass);
     });
-  }, [students, schoolId, assignedClass, targetClassKey]);
+  }, [students, schoolId, academicYear, assignedClass, matchesClass]);
 
   const [search, setSearch] = useState('');
   const filteredStudents = useMemo(() => {
@@ -448,12 +449,12 @@ export default function TeacherAddStudentPage() {
             <h1 className="text-2xl font-bold tracking-tight">Add Student</h1>
             {assignedClass && (
               <Badge variant="secondary" className="text-xs font-semibold">
-                {assignedClass}
+                {assignedClassLabel}
               </Badge>
             )}
           </div>
           <p className="text-sm text-muted-foreground mt-1">
-            Enroll students for {assignedClass || 'your assigned class'}
+            Enroll students for {assignedClassLabel || 'your assigned class'}
             {schoolName ? ` in ${schoolName}` : ''} and generate Parent Portal login credentials.
           </p>
         </div>
@@ -470,7 +471,7 @@ export default function TeacherAddStudentPage() {
           <CardContent className="p-4 flex items-center justify-between">
             <div>
               <p className="text-xs text-muted-foreground">Assigned Class</p>
-              <p className="text-xl font-bold mt-1">{assignedClass || 'Not Assigned'}</p>
+              <p className="text-xl font-bold mt-1">{assignedClassLabel || 'Not Assigned'}</p>
             </div>
             <div className="p-2.5 rounded-xl bg-primary/10 text-primary">
               <GraduationCap className="w-5 h-5" />
@@ -519,7 +520,7 @@ export default function TeacherAddStudentPage() {
           </div>
           <p className="text-xs text-muted-foreground">
             Showing {filteredStudents.length} of {classStudents.length} students in{' '}
-            {assignedClass || 'class'}
+            {assignedClassLabel || 'class'}
           </p>
         </CardHeader>
 
@@ -528,7 +529,7 @@ export default function TeacherAddStudentPage() {
             <div className="py-12 text-center space-y-2">
               <p className="font-medium">No Class Assigned</p>
               <p className="text-sm text-muted-foreground">
-                Ask your School Admin to assign a class (Class 1–Class 10) to your teacher account.
+                Ask your School Admin to assign a class to your teacher account.
               </p>
             </div>
           ) : filteredStudents.length === 0 ? (
@@ -537,7 +538,7 @@ export default function TeacherAddStudentPage() {
               <div>
                 <p className="font-medium">
                   {classStudents.length === 0
-                    ? `No students added to ${assignedClass} yet`
+                    ? `No students added to ${assignedClassLabel} yet`
                     : 'No matching students found'}
                 </p>
                 <p className="text-sm text-muted-foreground mt-1">
@@ -549,7 +550,7 @@ export default function TeacherAddStudentPage() {
               {classStudents.length === 0 && (
                 <Button onClick={openAddDialog} className="gap-2">
                   <UserPlus className="w-4 h-4" />
-                  Add First Student to {assignedClass}
+                  Add First Student to {assignedClassLabel}
                 </Button>
               )}
             </div>
@@ -771,7 +772,7 @@ export default function TeacherAddStudentPage() {
                 <Label htmlFor="assignedClassReadOnly">Class</Label>
                 <Input
                   id="assignedClassReadOnly"
-                  value={assignedClass}
+                  value={assignedClassLabel}
                   readOnly
                   disabled
                   className="bg-muted font-medium"
@@ -978,7 +979,8 @@ export default function TeacherAddStudentPage() {
                   <div>
                     <p className="font-semibold text-base">{viewTarget.name}</p>
                     <p className="text-xs text-muted-foreground">
-                      {viewTarget.class} • {schoolName || 'School'}
+                      {formatClassWithYear(viewTarget.class, viewTarget.academicYear || academicYear)} •{' '}
+                      {schoolName || 'School'}
                     </p>
                   </div>
                 </div>
@@ -1005,7 +1007,10 @@ export default function TeacherAddStudentPage() {
                 </div>
                 <div className="rounded-lg border p-3">
                   <p className="text-xs text-muted-foreground">Class</p>
-                  <p className="font-semibold mt-0.5">{viewTarget.class || '-'}</p>
+                  <p className="font-semibold mt-0.5">
+                    {formatClassWithYear(viewTarget.class, viewTarget.academicYear || academicYear) ||
+                      '-'}
+                  </p>
                 </div>
                 <div className="rounded-lg border p-3">
                   <p className="text-xs text-muted-foreground">Parent Name</p>
@@ -1108,7 +1113,7 @@ export default function TeacherAddStudentPage() {
       <Dialog open={Boolean(editTarget)} onOpenChange={(open) => !open && setEditTarget(null)}>
         <DialogContent className="sm:max-w-lg max-h-[90vh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>Edit Student — {assignedClass}</DialogTitle>
+            <DialogTitle>Edit Student — {assignedClassLabel}</DialogTitle>
             <DialogDescription>
               Update student enrollment details and Parent Portal credentials.
             </DialogDescription>
@@ -1158,7 +1163,7 @@ export default function TeacherAddStudentPage() {
                 <Label htmlFor="editClassReadOnly">Class</Label>
                 <Input
                   id="editClassReadOnly"
-                  value={assignedClass}
+                  value={assignedClassLabel}
                   readOnly
                   disabled
                   className="bg-muted font-medium"

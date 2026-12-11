@@ -26,7 +26,9 @@ import { toast } from 'sonner';
 import { teacherService } from '@/services/teacher.service';
 import { TeacherDocument } from '@/types/teacher.types';
 import { useIsSuperAdmin } from '@/stores/auth.store';
-import { useTeacherStore, TEACHER_CLASS_OPTIONS } from '@/stores/teacher.store';
+import { DEFAULT_ACADEMIC_YEAR } from '@/stores/school.store';
+import { decodeClassYearValue, useTeacherStore } from '@/stores/teacher.store';
+import { useAllSchoolClassOptions } from '@/hooks/useSchoolClasses';
 
 const teacherSchema = z.object({
     firstName: z.string().min(2, 'First name is required'),
@@ -56,6 +58,7 @@ export default function AddTeacherPage() {
     const [isLoading, setIsLoading] = useState(false);
     const [documents, setDocuments] = useState<File[]>([]);
     const isSuperAdmin = useIsSuperAdmin();
+    const classOptions = useAllSchoolClassOptions();
 
     // Redirect super admin - they should not have access to add teachers
     useEffect(() => {
@@ -107,8 +110,13 @@ export default function AddTeacherPage() {
             }));
 
             const { confirmPassword: _, ...teacherData } = data;
+            const { className: chosenClass, academicYear: chosenYear } =
+                decodeClassYearValue(teacherData.assignedClass);
             const teacherPayload = {
                 ...teacherData,
+                assignedClass:
+                    chosenYear === DEFAULT_ACADEMIC_YEAR ? chosenClass : undefined,
+                assignedClassByYear: { [chosenYear]: chosenClass },
                 status: 'ACTIVE' as const,
                 joinDate: data.joiningDate.toISOString(), // Map joiningDate to joinDate
                 qualifications: [
@@ -178,14 +186,16 @@ export default function AddTeacherPage() {
                                     )}
                                 </div>
                                 <div className="space-y-2">
-                                    <Label htmlFor="assignedClass">Assigned Class (Class 1–10)</Label>
+                                    <Label htmlFor="assignedClass">Assigned Class</Label>
                                     <Select onValueChange={(value) => form.setValue('assignedClass', value)}>
                                         <SelectTrigger id="assignedClass">
-                                            <SelectValue placeholder="Select class (1 to 10)" />
+                                            <SelectValue placeholder="Select class" />
                                         </SelectTrigger>
                                         <SelectContent>
-                                            {TEACHER_CLASS_OPTIONS.map((cls) => (
-                                                <SelectItem key={cls} value={cls}>{cls}</SelectItem>
+                                            {classOptions.map((cls) => (
+                                                <SelectItem key={cls.value} value={cls.value}>
+                                                    {cls.label}
+                                                </SelectItem>
                                             ))}
                                         </SelectContent>
                                     </Select>

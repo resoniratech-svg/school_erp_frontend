@@ -93,7 +93,10 @@ export default function MarksEntryPage() {
         s.rollNo.toLowerCase().includes(searchTerm.toLowerCase())
     );
 
-    const subjects = ['Mathematics', 'Science', 'English', 'History', 'Geography', 'Physics', 'Chemistry', 'Biology'];
+    const selectedExamObj = entryMode === 'exam' ? exams.find(e => e.id === selectedExam) : undefined;
+    const subjects = selectedExamObj?.schedule && selectedExamObj.schedule.length > 0
+        ? Array.from(new Set(selectedExamObj.schedule.map(s => s.subject)))
+        : ['Mathematics', 'Science', 'English', 'History', 'Geography', 'Physics', 'Chemistry', 'Biology'];
 
     return (
         <div className="space-y-6">
@@ -220,7 +223,7 @@ export default function MarksEntryPage() {
                     <CardHeader className="flex flex-row items-center justify-between border-b pb-4">
                         <div className="space-y-1">
                             <CardTitle>Student List</CardTitle>
-                            <CardDescription>Enter marks for the selected segment. Max Marks: {scores[0]?.maxMarks || 100}</CardDescription>
+                            <CardDescription>Enter marks for the selected segment. Total Marks: {scores[0]?.maxMarks || 100}</CardDescription>
                         </div>
                         <div className="flex items-center gap-4">
                             <div className="relative w-64">

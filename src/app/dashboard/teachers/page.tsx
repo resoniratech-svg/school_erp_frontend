@@ -3,7 +3,18 @@
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { addDays, format, isValid, parseISO, subDays } from 'date-fns';
-import { useTeacherStore, TEACHER_CLASS_OPTIONS } from '@/stores/teacher.store';
+import {
+  decodeClassYearValue,
+  getTeacherClassForYear,
+  getTeacherPrimaryClassEntry,
+  useTeacherStore,
+} from '@/stores/teacher.store';
+import {
+  formatClassWithYear,
+  useAllSchoolClassOptions,
+  useSchoolClasses,
+} from '@/hooks/useSchoolClasses';
+import { DEFAULT_ACADEMIC_YEAR } from '@/stores/school.store';
 import {
   TeacherAttendanceStatus,
   useTeacherAttendanceStore,
@@ -75,7 +86,9 @@ export default function TeacherListPage() {
     setStatusFilter,
   } = useTeacherStore();
   const isSuperAdmin = useIsSuperAdmin();
-  const { schoolId, schoolName } = useActiveTenant();
+  const { schoolId, schoolName, academicYear } = useActiveTenant();
+  const { resolveClassName } = useSchoolClasses();
+  const allSchoolClassOptions = useAllSchoolClassOptions();
 
   const { records: attendanceRecords, saveTeacherAttendance } =
     useTeacherAttendanceStore();
@@ -125,14 +138,20 @@ export default function TeacherListPage() {
     return allTeachers
       .filter((t) => matchesTenantScope(t, schoolId))
       .sort((a, b) => {
-        const clsA = Number.parseInt((a.assignedClass || '').replace(/\D+/g, ''), 10);
-        const clsB = Number.parseInt((b.assignedClass || '').replace(/\D+/g, ''), 10);
+        const clsA = Number.parseInt(
+          (getTeacherClassForYear(a, academicYear) || '').replace(/\D+/g, ''),
+          10
+        );
+        const clsB = Number.parseInt(
+          (getTeacherClassForYear(b, academicYear) || '').replace(/\D+/g, ''),
+          10
+        );
         if (!Number.isNaN(clsA) && !Number.isNaN(clsB) && clsA !== clsB) {
           return clsA - clsB;
         }
         return `${a.firstName} ${a.lastName}`.localeCompare(`${b.firstName} ${b.lastName}`);
       });
-  }, [allTeachers, schoolId]);
+  }, [allTeachers, schoolId, academicYear]);
 
   // Sync teacher attendance drafts on date / school / stored records change
   useEffect(() => {
@@ -263,7 +282,7 @@ export default function TeacherListPage() {
       return;
     }
     if (!formData.assignedClass) {
-      toast.error('Please select a class (Class 1 to Class 10)');
+      toast.error('Please select a class');
       return;
     }
     if (formData.password.length < 6) {
@@ -275,26 +294,30 @@ export default function TeacherListPage() {
       return;
     }
 
+    const { className: chosenClass, academicYear: chosenYear } =
+      decodeClassYearValue(formData.assignedClass, academicYear);
+
     const nameParts = trimmedName.split(/\s+/);
     const firstName = nameParts[0];
     const lastName = nameParts.slice(1).join(' ');
 
     try {
-      const created = addTeacher({
+      addTeacher({
         firstName,
         lastName,
         email: formData.email,
         password: formData.password,
-        assignedClass: formData.assignedClass,
+        assignedClass: chosenYear === DEFAULT_ACADEMIC_YEAR ? chosenClass : undefined,
+        assignedClassByYear: { [chosenYear]: chosenClass },
         phone: '',
-        specialization: formData.assignedClass,
+        specialization: chosenClass,
         joinDate: new Date().toISOString().split('T')[0],
         status: 'ACTIVE',
         qualifications: [],
       });
 
       toast.success(
-        `Teacher login created for ${trimmedName} (${created.assignedClass})!`
+        `Teacher login created for ${trimmedName} (${formatClassWithYear(chosenClass, chosenYear)})!`
       );
       setShowCreateDialog(false);
       setActiveTab('all');
@@ -546,7 +569,18 @@ export default function TeacherListPage() {
                           </td>
                           <td className="p-4 align-middle">
                             <Badge variant="outline" className="font-medium">
-                              {teacher.assignedClass || teacher.specialization}
+                              {(() => {
+                                const entry = getTeacherPrimaryClassEntry(
+                                  teacher,
+                                  academicYear
+                                );
+                                return entry
+                                  ? formatClassWithYear(
+                                      resolveClassName(entry.className),
+                                      entry.academicYear
+                                    )
+                                  : 'Unassigned';
+                              })()}
                             </Badge>
                           </td>
                           <td className="p-4 align-middle">
@@ -786,7 +820,18 @@ export default function TeacherListPage() {
                             </td>
                             <td className="p-4">
                               <Badge variant="outline">
-                                {teacher.assignedClass || teacher.specialization}
+                                {(() => {
+                                  const entry = getTeacherPrimaryClassEntry(
+                                    teacher,
+                                    academicYear
+                                  );
+                                  return entry
+                                    ? formatClassWithYear(
+                                        resolveClassName(entry.className),
+                                        entry.academicYear
+                                      )
+                                    : 'Unassigned';
+                                })()}
                               </Badge>
                             </td>
                             <td className="p-4 whitespace-nowrap text-muted-foreground">
@@ -1021,7 +1066,7 @@ export default function TeacherListPage() {
           <DialogHeader>
             <DialogTitle>Create Teacher Login</DialogTitle>
             <DialogDescription>
-              Enter the teacher&apos;s name, email, select a class (Class 1–10), and set a password.
+              Enter the teacher&apos;s name, email, select a class with its academic year, and set a password.
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={handleCreateTeacherLogin} className="space-y-4">
@@ -1057,13 +1102,18 @@ export default function TeacherListPage() {
                 onChange={(e) => setFormData({ ...formData, assignedClass: e.target.value })}
                 className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
-                <option value="">Select class (1 to 10)...</option>
-                {TEACHER_CLASS_OPTIONS.map((cls) => (
-                  <option key={cls} value={cls}>
-                    {cls}
+                <option value="">Select class...</option>
+                {allSchoolClassOptions.map((cls) => (
+                  <option key={cls.value} value={cls.value}>
+                    {cls.label}
                   </option>
                 ))}
               </select>
+              {allSchoolClassOptions.length === 0 && (
+                <p className="text-xs text-amber-600">
+                  No classes created yet. Please create a class in Academics → Classes first.
+                </p>
+              )}
             </div>
 
             <div className="space-y-1.5">

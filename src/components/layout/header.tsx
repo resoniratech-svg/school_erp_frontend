@@ -1,10 +1,11 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuthStore } from '@/stores/auth.store';
 import { useSchoolStore } from '@/stores/school.store';
 import { useActiveTenant } from '@/hooks/useActiveTenant';
+import { useSchoolAcademicYears } from '@/hooks/useSchoolClasses';
 import { cn, getInitials, formatRole } from '@/lib/utils';
 import {
   Bell,
@@ -16,6 +17,7 @@ import {
   Sun,
   HelpCircle,
   Building2,
+  CalendarDays,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useTour } from '@/hooks/useTour';
@@ -25,7 +27,15 @@ export default function Header() {
   const { user, logout } = useAuthStore();
   const { schools, selectedSchoolId, selectSchool } = useSchoolStore();
   const { isModuleEnabled } = useActiveTenant();
+  const { academicYear, academicYears, setAcademicYear } =
+    useSchoolAcademicYears();
   const { startTour } = useTour();
+
+  useEffect(() => {
+    if (academicYears.length > 0 && !academicYears.includes(academicYear)) {
+      setAcademicYear(academicYears[0]);
+    }
+  }, [academicYears, academicYear, setAcademicYear]);
 
   const [showUserMenu, setShowUserMenu] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
@@ -76,6 +86,33 @@ export default function Header() {
                   Read-Only
                 </span>
               )}
+            </div>
+          )}
+
+          {/* Active Academic Year Selector */}
+          {(user?.role === 'SCHOOL_ADMIN' ||
+            user?.role === 'SUPER_ADMIN' ||
+            user?.role === 'TEACHER') && (
+            <div className="hidden sm:flex items-center gap-1.5 bg-muted/60 border rounded-lg px-2.5 py-1.5">
+              <CalendarDays className="w-3.5 h-3.5 text-primary flex-shrink-0" />
+              <select
+                aria-label="Select academic year"
+                value={academicYears.includes(academicYear) ? academicYear : ''}
+                onChange={(e) => {
+                  if (e.target.value) setAcademicYear(e.target.value);
+                }}
+                className="bg-transparent text-xs font-semibold focus:outline-none cursor-pointer"
+              >
+                {academicYears.length === 0 ? (
+                  <option value="">No Classes Added</option>
+                ) : (
+                  academicYears.map((yr) => (
+                    <option key={yr} value={yr}>
+                      AY {yr}
+                    </option>
+                  ))
+                )}
+              </select>
             </div>
           )}
 

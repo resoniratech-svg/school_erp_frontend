@@ -12,6 +12,7 @@ import { matchesTenantScope } from '@/stores/school.store';
 export interface PaymentRecord {
   id: string;
   tenantId?: string;
+  academicYear?: string;
   studentId?: string;
   student: string;
   admissionNumber: string;
@@ -178,6 +179,11 @@ interface FeeState {
   addStructure: (structure: Partial<FeeStructure>) => Promise<void>;
   updateStructure: (id: string, updates: Partial<FeeStructure>) => Promise<void>;
   deleteStructure: (id: string) => void;
+  renameClassForTenant: (
+    schoolId: string | null,
+    matchKeys: string[],
+    newClassName: string
+  ) => void;
   setStudentFeeOverride: (override: Omit<StudentFeeOverride, 'updatedAt'>) => void;
   clearStudentFeeOverride: (studentId: string) => void;
   collectPayment: (
@@ -296,16 +302,67 @@ export const useFeeStore = create<FeeState>()(
         });
       },
 
+      renameClassForTenant: (schoolId, matchKeys, newClassName) => {
+        const keySet = new Set(matchKeys.map((k) => k.trim().toLowerCase()));
+        const normalizeCls = (value?: string | null) => {
+          const trimmed = (value || '').trim();
+          const m = trimmed.match(/^(?:class\s*|cls-?)?(\d+)(?:\b|[-_\s]|$)/i);
+          return m ? `class-${m[1]}` : trimmed.toLowerCase();
+        };
+        set((state) => {
+          const matchesTarget = (rawClass?: string | null) =>
+            keySet.has(normalizeCls(rawClass));
+
+          const nextStructures = state.allStructures.map((s) =>
+            matchesTenantScope(s, schoolId) && matchesTarget(s.className || s.classId)
+              ? { ...s, className: newClassName }
+              : s
+          );
+          const nextSummaries = state.allSummaries.map((s) =>
+            matchesTenantScope(s, schoolId) && matchesTarget(s.className || s.classId)
+              ? { ...s, className: newClassName }
+              : s
+          );
+          const nextStudentFees = state.allStudentFees.map((s) =>
+            matchesTenantScope(s, schoolId) && matchesTarget(s.className || s.classId)
+              ? { ...s, className: newClassName }
+              : s
+          );
+          const nextPayments = state.allPayments.map((p) =>
+            matchesTenantScope(p, schoolId) && matchesTarget(p.class)
+              ? { ...p, class: newClassName }
+              : p
+          );
+          const activeId = getActiveTenantScope().schoolId;
+          return {
+            allStructures: nextStructures,
+            structures: nextStructures.filter((s) => matchesTenantScope(s, activeId)),
+            allSummaries: nextSummaries,
+            summaries: nextSummaries.filter((s) => matchesTenantScope(s, activeId)),
+            allStudentFees: nextStudentFees,
+            studentFees: nextStudentFees.filter((s) => matchesTenantScope(s, activeId)),
+            allPayments: nextPayments,
+            payments: nextPayments.filter((p) => matchesTenantScope(p, activeId)),
+          };
+        });
+      },
+
       setStudentFeeOverride: (overrideInput) => {
-        const { schoolId } = getActiveTenantScope();
+        const { schoolId, academicYear } = getActiveTenantScope();
+        const resolvedYear = overrideInput.academicYear || academicYear;
         const nextRecord: StudentFeeOverride = {
           ...overrideInput,
+          academicYear: resolvedYear,
           tenantId: overrideInput.tenantId || schoolId || undefined,
           updatedAt: new Date().toISOString(),
         };
         set((state) => {
           const filtered = state.studentFeeOverrides.filter(
-            (o) => o.studentId !== nextRecord.studentId
+            (o) =>
+              !(
+                o.studentId === nextRecord.studentId &&
+                (o.academicYear || resolvedYear) === resolvedYear
+              )
           );
           return {
             studentFeeOverrides: [nextRecord, ...filtered],
@@ -314,20 +371,26 @@ export const useFeeStore = create<FeeState>()(
       },
 
       clearStudentFeeOverride: (studentId: string) => {
+        const { academicYear } = getActiveTenantScope();
         set((state) => ({
           studentFeeOverrides: state.studentFeeOverrides.filter(
-            (o) => o.studentId !== studentId
+            (o) =>
+              !(
+                o.studentId === studentId &&
+                (!o.academicYear || o.academicYear === academicYear)
+              )
           ),
         }));
       },
 
       collectPayment: (payment) => {
-        const { schoolId } = getActiveTenantScope();
+        const { schoolId, academicYear } = getActiveTenantScope();
         const existingCount = get().allPayments.length;
         const newId = `RCP-${new Date().getFullYear()}-${String(existingCount + 1).padStart(3, '0')}`;
         const newStatus = payment.status || 'Success';
         const newPayment: PaymentRecord = {
           ...payment,
+          academicYear: payment.academicYear || academicYear,
           id: newId,
           tenantId: payment.tenantId || schoolId || undefined,
           status: newStatus,
@@ -344,25 +407,18 @@ export const useFeeStore = create<FeeState>()(
     }),
     {
       name: 'school-erp-fees',
-      version: 3,
+      version: 4,
       migrate: (persistedState: any, version: number) => {
-        if (!persistedState) return persistedState;
-        const filterDemo = (arr: any[]) =>
-          Array.isArray(arr)
-            ? version < 2
-              ? arr.filter((x) => x.tenantId !== 'tenant-1' && x.tenantId !== 'tenant-2')
-              : arr
-            : [];
-        return {
-          ...persistedState,
-          allStructures: filterDemo(persistedState.allStructures),
-          allSummaries: filterDemo(persistedState.allSummaries),
-          allStudentFees: filterDemo(persistedState.allStudentFees),
-          allPayments: filterDemo(persistedState.allPayments),
-          studentFeeOverrides: Array.isArray(persistedState.studentFeeOverrides)
-            ? persistedState.studentFeeOverrides
-            : [],
-        };
+        if (version < 4) {
+          return {
+            allStructures: [],
+            allSummaries: [],
+            allStudentFees: [],
+            allPayments: [],
+            studentFeeOverrides: [],
+          };
+        }
+        return persistedState;
       },
       storage: createJSONStorage(() => localStorage),
       partialize: (state) => ({

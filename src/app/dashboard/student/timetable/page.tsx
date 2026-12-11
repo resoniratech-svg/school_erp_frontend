@@ -1,28 +1,16 @@
 'use client';
 
-import { useMemo } from 'react';
-import { Clock, MapPin, User } from 'lucide-react';
+import { Clock } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { useAuthStore } from '@/stores/auth.store';
-import { useActiveTenant } from '@/hooks/useActiveTenant';
-import {
-  normalizeTimetableClassKey,
-  TIMETABLE_DAYS,
-  useTimetableStore,
-} from '@/stores/timetable.store';
+import { useParentStudentData } from '@/hooks/useParentStudentData';
+import { formatClassWithYear } from '@/hooks/useSchoolClasses';
+import { TIMETABLE_DAYS } from '@/stores/timetable.store';
 import { mockTimeTable } from '@/data/student-mock';
 
 export default function StudentTimetablePage() {
-  const { user } = useAuthStore();
-  const { schoolId, schoolName } = useActiveTenant();
-  const { timetables } = useTimetableStore();
-
-  const studentClass = user?.assignedClass || '';
-  const liveTimetable = useMemo(() => {
-    if (!schoolId || !studentClass) return null;
-    const expectedId = `${schoolId}::${normalizeTimetableClassKey(studentClass)}`;
-    return timetables.find((t) => t.id === expectedId) || null;
-  }, [timetables, schoolId, studentClass]);
+  const { schoolId, schoolName, studentClass, studentAcademicYear, liveTimetable } =
+    useParentStudentData();
+  const studentClassLabel = formatClassWithYear(studentClass, studentAcademicYear);
 
   // If logged into a tenant school with a class, show live class timetable (or empty notice if not set yet)
   if (schoolId && studentClass) {
@@ -31,7 +19,7 @@ export default function StudentTimetablePage() {
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Class Timetable</h1>
           <p className="text-muted-foreground">
-            Weekly schedule for {studentClass}
+            Weekly schedule for {studentClassLabel}
             {schoolName ? ` (${schoolName})` : ''}
           </p>
         </div>
@@ -39,9 +27,9 @@ export default function StudentTimetablePage() {
         {!liveTimetable ? (
           <div className="bg-card rounded-xl border shadow-sm p-10 text-center space-y-2">
             <Clock className="w-10 h-10 text-muted-foreground/40 mx-auto" />
-            <p className="font-medium">No timetable published for {studentClass} yet</p>
+            <p className="font-medium">No timetable published for {studentClassLabel} yet</p>
             <p className="text-sm text-muted-foreground">
-              Once the class teacher sets the timetable for {studentClass}, it will appear here.
+              Once the class teacher sets the timetable for {studentClassLabel}, it will appear here.
             </p>
           </div>
         ) : (
@@ -97,22 +85,6 @@ export default function StudentTimetablePage() {
                                     ? 'Free Period'
                                     : cell.subject}
                               </span>
-                              {!isBreak && !isFree && (cell.room || cell.teacherName) && (
-                                <div className="flex flex-wrap items-center justify-center gap-2 text-[11px] text-muted-foreground mt-1">
-                                  {cell.room && (
-                                    <span className="inline-flex items-center gap-0.5">
-                                      <MapPin className="w-3 h-3" />
-                                      {cell.room}
-                                    </span>
-                                  )}
-                                  {cell.teacherName && (
-                                    <span className="inline-flex items-center gap-0.5">
-                                      <User className="w-3 h-3" />
-                                      {cell.teacherName}
-                                    </span>
-                                  )}
-                                </div>
-                              )}
                             </div>
                           </td>
                         );

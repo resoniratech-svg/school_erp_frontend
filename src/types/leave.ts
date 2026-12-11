@@ -7,6 +7,7 @@ export interface Leave {
   userName: string;
   role: LeaveRole;
   tenantId?: string;
+  academicYear?: string;
   studentId?: string;
   studentName?: string;
   rollNo?: string;
@@ -28,6 +29,7 @@ export interface CreateLeavePayload {
   userId?: string;
   userName?: string;
   tenantId?: string;
+  academicYear?: string;
   studentId?: string;
   studentName?: string;
   rollNo?: string;

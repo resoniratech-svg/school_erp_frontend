@@ -15,7 +15,11 @@ import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 import { useAuthStore } from '@/stores/auth.store';
 import { useActiveTenant } from '@/hooks/useActiveTenant';
-import { matchesTenantScope } from '@/stores/school.store';
+import { useResolvedTeacherClass } from '@/hooks/useSchoolClasses';
+import {
+  matchesAcademicYearScope,
+  matchesTenantAndYearScope,
+} from '@/stores/school.store';
 import { useStudentStore } from '@/stores/student.store';
 import { useLeaveStore } from '@/stores/leave.store';
 import { LeaveStatus } from '@/types/leave';
@@ -34,23 +38,12 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 
-function normalizeClassKey(value?: string | null): string {
-  const trimmed = (value || '').trim();
-  const match = trimmed.match(/^(?:class\s*)?(\d+)(?:\b|[-_\s]|$)/i);
-  return match ? `class-${match[1]}` : trimmed.toLowerCase();
-}
-
 export default function TeacherStudentLeavesPage() {
   const { user } = useAuthStore();
-  const { schoolId, schoolName } = useActiveTenant();
+  const { schoolId, schoolName, academicYear } = useActiveTenant();
+  const { assignedClass, assignedClassWithYear, matchesClass } = useResolvedTeacherClass();
   const { students } = useStudentStore();
   const { persistedStudentLeaves, approveLeave, rejectLeave } = useLeaveStore();
-
-  const assignedClass = user?.assignedClass || '';
-  const targetClassKey = useMemo(
-    () => normalizeClassKey(assignedClass),
-    [assignedClass]
-  );
 
   const [statusFilter, setStatusFilter] = useState<'ALL' | LeaveStatus>('ALL');
   const [search, setSearch] = useState('');
@@ -63,24 +56,25 @@ export default function TeacherStudentLeavesPage() {
       students
         .filter(
           (s) =>
-            matchesTenantScope(s, schoolId) &&
-            normalizeClassKey(s.class) === targetClassKey
+            matchesTenantAndYearScope(s, schoolId, academicYear) &&
+            matchesClass(s.class, assignedClass)
         )
         .map((s) => s.id)
     );
-  }, [students, schoolId, assignedClass, targetClassKey]);
+  }, [students, schoolId, academicYear, assignedClass, matchesClass]);
 
   const classLeaves = useMemo(() => {
     if (!assignedClass) return [];
     return persistedStudentLeaves.filter((leave) => {
       if (schoolId && leave.tenantId && leave.tenantId !== schoolId) return false;
+      if (!matchesAcademicYearScope(leave, academicYear)) return false;
       return (
         (leave.className &&
-          normalizeClassKey(leave.className) === targetClassKey) ||
+          matchesClass(leave.className, assignedClass)) ||
         (leave.studentId ? classStudentIds.has(leave.studentId) : false)
       );
     });
-  }, [persistedStudentLeaves, assignedClass, schoolId, targetClassKey, classStudentIds]);
+  }, [persistedStudentLeaves, assignedClass, schoolId, academicYear, matchesClass, classStudentIds]);
 
   const filteredLeaves = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -132,13 +126,13 @@ export default function TeacherStudentLeavesPage() {
           </h1>
           {assignedClass && (
             <Badge variant="secondary" className="text-xs font-semibold">
-              {assignedClass}
+              {assignedClassWithYear || assignedClass}
             </Badge>
           )}
         </div>
         <p className="text-sm text-muted-foreground mt-1">
           Review, approve, or reject leave applications submitted from the Parent Portal for{' '}
-          {assignedClass || 'your assigned class'}
+          {assignedClassWithYear || assignedClass || 'your assigned class'}
           {schoolName ? ` in ${schoolName}` : ''}.
         </p>
       </div>
@@ -188,7 +182,9 @@ export default function TeacherStudentLeavesPage() {
         <CardHeader className="pb-4 space-y-4">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
             <div>
-              <CardTitle>Leave Requests ({assignedClass || 'Class'})</CardTitle>
+              <CardTitle>
+                Leave Requests ({assignedClassWithYear || assignedClass || 'Class'})
+              </CardTitle>
               <CardDescription>
                 Approve or reject student leave applications from parents.
               </CardDescription>

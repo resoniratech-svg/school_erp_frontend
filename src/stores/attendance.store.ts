@@ -1,12 +1,15 @@
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
+import { getActiveTenantScope } from '@/hooks/useActiveTenant';
+import { normalizeAcademicYear } from '@/stores/school.store';
 
 export type AttendanceSession = 'MORNING' | 'EVENING';
 export type SessionAttendanceStatus = 'PRESENT' | 'ABSENT';
 
 export interface SessionStudentAttendanceRecord {
-  id: string; // `${tenantId}::${date}::${session}::${studentId}`
+  id: string; // `${tenantId}::${academicYear}::${date}::${session}::${studentId}`
   tenantId: string;
+  academicYear?: string;
   studentId: string;
   className: string;
   date: string; // YYYY-MM-DD
@@ -20,6 +23,7 @@ interface AttendanceState {
   records: SessionStudentAttendanceRecord[];
   saveSessionAttendance: (params: {
     tenantId: string;
+    academicYear?: string;
     className: string;
     date: string;
     session: AttendanceSession;
@@ -38,19 +42,26 @@ export const useAttendanceStore = create<AttendanceState>()(
 
       saveSessionAttendance: ({
         tenantId,
+        academicYear,
         className,
         date,
         session,
         updatedBy,
         entries,
       }) => {
+        const activeYear =
+          normalizeAcademicYear(academicYear) ||
+          getActiveTenantScope().academicYear;
         const now = new Date().toISOString();
         set((state) => {
           const next = [...state.records];
 
           for (const entry of entries) {
-            const recordId = `${tenantId}::${date}::${session}::${entry.studentId}`;
-            const idx = next.findIndex((r) => r.id === recordId);
+            const recordId = `${tenantId}::${activeYear}::${date}::${session}::${entry.studentId}`;
+            const legacyId = `${tenantId}::${date}::${session}::${entry.studentId}`;
+            const idx = next.findIndex(
+              (r) => r.id === recordId || r.id === legacyId
+            );
 
             if (!entry.status) {
               if (idx !== -1) {
@@ -62,6 +73,7 @@ export const useAttendanceStore = create<AttendanceState>()(
             const record: SessionStudentAttendanceRecord = {
               id: recordId,
               tenantId,
+              academicYear: activeYear,
               studentId: entry.studentId,
               className,
               date,
@@ -84,46 +96,12 @@ export const useAttendanceStore = create<AttendanceState>()(
     }),
     {
       name: 'school-erp-student-attendance',
-      version: 2,
+      version: 3,
       migrate: (persistedState: any, version: number) => {
-        if (!persistedState || !Array.isArray(persistedState.records)) {
+        if (version < 3) {
           return { records: [] };
         }
-        if (version >= 2) {
-          return persistedState;
-        }
-        const migrated: SessionStudentAttendanceRecord[] = [];
-        for (const old of persistedState.records) {
-          if (!old?.tenantId || !old?.studentId || !old?.date) continue;
-          const now = old.updatedAt || new Date().toISOString();
-          if (old.morning === 'PRESENT' || old.morning === 'ABSENT') {
-            migrated.push({
-              id: `${old.tenantId}::${old.date}::MORNING::${old.studentId}`,
-              tenantId: old.tenantId,
-              studentId: old.studentId,
-              className: old.className || '',
-              date: old.date,
-              session: 'MORNING',
-              status: old.morning,
-              updatedAt: now,
-              updatedBy: old.updatedBy,
-            });
-          }
-          if (old.evening === 'PRESENT' || old.evening === 'ABSENT') {
-            migrated.push({
-              id: `${old.tenantId}::${old.date}::EVENING::${old.studentId}`,
-              tenantId: old.tenantId,
-              studentId: old.studentId,
-              className: old.className || '',
-              date: old.date,
-              session: 'EVENING',
-              status: old.evening,
-              updatedAt: now,
-              updatedBy: old.updatedBy,
-            });
-          }
-        }
-        return { ...persistedState, records: migrated };
+        return persistedState;
       },
       storage: createJSONStorage(() => localStorage),
     }

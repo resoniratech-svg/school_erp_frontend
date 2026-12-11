@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useSearchParams } from 'next/navigation';
 import { toast } from 'sonner';
 import {
@@ -11,6 +12,7 @@ import {
   Download,
   IndianRupee,
   Printer,
+  Eye,
   FileText,
   User,
   Calendar,
@@ -33,7 +35,12 @@ import {
 } from '@/stores/fee.store';
 import { useAuthStore, useIsSuperAdmin } from '@/stores/auth.store';
 import { useActiveTenant } from '@/hooks/useActiveTenant';
-import { matchesTenantScope, useSchoolStore } from '@/stores/school.store';
+import { formatClassWithYear, useSchoolClasses } from '@/hooks/useSchoolClasses';
+import {
+  matchesAcademicYearScope,
+  matchesTenantAndYearScope,
+  useSchoolStore,
+} from '@/stores/school.store';
 import { useStudentStore } from '@/stores/student.store';
 
 const ADMIN_PAYMENT_MODES = [
@@ -84,7 +91,8 @@ export default function FeePaymentsPage() {
 
   const { user } = useAuthStore();
   const isSuperAdmin = useIsSuperAdmin();
-  const { schoolId, schoolName } = useActiveTenant();
+  const { schoolId, schoolName, academicYear } = useActiveTenant();
+  const { matchesClass, resolveClassName, formatClassLabel } = useSchoolClasses();
   const { schools } = useSchoolStore();
   const { students: allStudents } = useStudentStore();
   const {
@@ -107,6 +115,11 @@ export default function FeePaymentsPage() {
   const [selectedPayment, setSelectedPayment] = useState<PaymentRecord | null>(null);
   const [showDetails, setShowDetails] = useState(false);
   const [showCollectDialog, setShowCollectDialog] = useState(false);
+  const [isMounted, setIsMounted] = useState(false);
+
+  useEffect(() => {
+    setIsMounted(true);
+  }, []);
 
   const [formData, setFormData] = useState({
     studentId: '',
@@ -125,19 +138,14 @@ export default function FeePaymentsPage() {
   });
 
   const searchableStudents = useMemo(() => {
-    const normalizeCls = (v?: string | null) => {
-      const m = (v || '').trim().match(/^(?:class\s*|cls-?)?(\d+)(?:\b|[-_\s]|$)/i);
-      return m ? `class-${m[1]}` : (v || '').trim().toLowerCase();
-    };
-
     return allStudents
-      .filter((s) => matchesTenantScope(s, schoolId))
+      .filter((s) => matchesTenantAndYearScope(s, schoolId, academicYear))
       .map((student) => {
-        const clsKey = normalizeCls(student.class);
+        const resolvedStudentClass = resolveClassName(student.class);
         const matchingStructures = allStructures.filter(
           (st) =>
-            matchesTenantScope(st, schoolId) &&
-            normalizeCls(st.className || st.classId) === clsKey
+            matchesTenantAndYearScope(st, schoolId, academicYear) &&
+            matchesClass(st.className || st.classId, resolvedStudentClass)
         );
         const classBase = matchingStructures.reduce(
           (sum, st) => sum + (st.totalAmount || 0),
@@ -145,7 +153,9 @@ export default function FeePaymentsPage() {
         );
         const override =
           studentFeeOverrides.find(
-            (o) => o.studentId === student.id && matchesTenantScope(o, schoolId)
+            (o) =>
+              o.studentId === student.id &&
+              matchesTenantAndYearScope(o, schoolId, academicYear)
           ) || null;
         const effective = resolveStudentEffectiveFee(classBase, override);
 
@@ -174,12 +184,12 @@ export default function FeePaymentsPage() {
         const nameLower = student.name.trim().toLowerCase();
         const studentSuccessPayments = allPayments.filter(
           (p) =>
-            matchesTenantScope(p, schoolId) &&
+            matchesTenantAndYearScope(p, schoolId, academicYear) &&
             p.status === 'Success' &&
             (p.studentId === student.id ||
               (admLower && (p.admissionNumber || '').trim().toLowerCase() === admLower) ||
               (p.student.trim().toLowerCase() === nameLower &&
-                (!p.class || normalizeCls(p.class) === clsKey)))
+                (!p.class || matchesClass(p.class, resolvedStudentClass))))
         );
         const paidAmount = studentSuccessPayments.reduce(
           (sum, p) => sum + (p.amount || 0),
@@ -195,14 +205,23 @@ export default function FeePaymentsPage() {
           studentId: student.id,
           studentName: student.name,
           admissionNumber: student.admissionNo || '',
-          className: student.class,
+          className: resolvedStudentClass,
           totalFee: effective.totalFee,
           paidAmount,
           balanceAmount: Math.max(0, effective.totalFee - paidAmount),
           feeItems,
         };
       });
-  }, [allStudents, schoolId, allStructures, studentFeeOverrides, allPayments]);
+  }, [
+    allStudents,
+    schoolId,
+    academicYear,
+    allStructures,
+    studentFeeOverrides,
+    allPayments,
+    matchesClass,
+    resolveClassName,
+  ]);
 
   const [filteredStudents, setFilteredStudents] = useState<typeof searchableStudents>([]);
   const [showSuggestions, setShowSuggestions] = useState(false);
@@ -292,6 +311,7 @@ export default function FeePaymentsPage() {
   const filteredPayments = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return payments.filter((p) => {
+      if (!matchesAcademicYearScope(p, academicYear)) return false;
       if (modeFilter !== 'ALL' && p.mode !== modeFilter) return false;
       if (!q) return true;
       return (
@@ -301,7 +321,7 @@ export default function FeePaymentsPage() {
         p.mode.toLowerCase().includes(q)
       );
     });
-  }, [payments, searchQuery, modeFilter]);
+  }, [payments, academicYear, searchQuery, modeFilter]);
 
   const getStatusColor = (status: string) => {
     switch (status) {
@@ -340,7 +360,7 @@ export default function FeePaymentsPage() {
         `"${p.id}"`,
         `"${p.student.replace(/"/g, '""')}"`,
         `"${p.admissionNumber}"`,
-        `"${p.class}"`,
+        `"${resolveClassName(p.class)}"`,
         `"${p.type}"`,
         p.amount,
         p.balanceAfterPayment !== undefined ? p.balanceAfterPayment : '',
@@ -365,6 +385,11 @@ export default function FeePaymentsPage() {
   const handleRowClick = (payment: PaymentRecord) => {
     setSelectedPayment(payment);
     setShowDetails(true);
+  };
+
+  const handlePrintReceipt = (payment: PaymentRecord) => {
+    setSelectedPayment(payment);
+    setTimeout(() => window.print(), 100);
   };
 
   const isUpiMode = formData.mode === 'PhonePe' || formData.mode === 'Google Pay';
@@ -546,6 +571,7 @@ export default function FeePaymentsPage() {
                 <th className="px-5 py-4 text-left">Paid By</th>
                 <th className="px-5 py-4 text-left">Date</th>
                 <th className="px-5 py-4 text-left">Status</th>
+                <th className="px-5 py-4 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y text-sm">
@@ -563,7 +589,10 @@ export default function FeePaymentsPage() {
                       <p className="font-bold">{payment.student}</p>
                       <div className="flex items-center gap-2">
                         <span className="text-[10px] uppercase font-black text-muted-foreground">
-                          {payment.class}
+                          {formatClassWithYear(
+                            resolveClassName(payment.class),
+                            payment.academicYear || academicYear
+                          )}
                         </span>
                         <span className="h-1 w-1 rounded-full bg-muted-foreground/30" />
                         <span className="text-[10px] font-mono text-primary font-bold">
@@ -602,11 +631,38 @@ export default function FeePaymentsPage() {
                       {payment.status}
                     </span>
                   </td>
+                  <td
+                    className="px-5 py-4 text-right whitespace-nowrap"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <div className="inline-flex items-center justify-end gap-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-8 px-2.5 gap-1.5 text-xs"
+                        onClick={() => handleRowClick(payment)}
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                        View
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-8 px-2.5 gap-1.5 text-xs"
+                        onClick={() => handlePrintReceipt(payment)}
+                      >
+                        <Printer className="w-3.5 h-3.5" />
+                        Print
+                      </Button>
+                    </div>
+                  </td>
                 </tr>
               ))}
               {filteredPayments.length === 0 && (
                 <tr>
-                  <td colSpan={9} className="px-6 py-12 text-center text-muted-foreground">
+                  <td colSpan={10} className="px-6 py-12 text-center text-muted-foreground">
                     <Search className="w-10 h-10 mx-auto mb-4 opacity-10" />
                     <p className="font-bold text-lg text-foreground">No receipts found</p>
                     <p className="text-sm">
@@ -649,8 +705,11 @@ export default function FeePaymentsPage() {
                 ₹{(selectedPayment?.amount || 0).toLocaleString()}
               </DialogTitle>
               <DialogDescription className="text-primary-foreground/80 font-medium mt-1">
-                {selectedPayment?.type} • {selectedPayment?.id} •{' '}
-                {selectedPayment?.paidByRole === 'PARENT' ? 'Paid via Parent Portal' : 'Collected by School Admin'}
+                {activeSchool?.name || schoolName || 'School ERP'} • {selectedPayment?.type} •{' '}
+                {selectedPayment?.id} •{' '}
+                {selectedPayment?.paidByRole === 'PARENT'
+                  ? 'Paid via Parent Portal'
+                  : `Collected by ${selectedPayment?.collectedBy || 'School Admin'}`}
               </DialogDescription>
             </div>
           </DialogHeader>
@@ -665,7 +724,10 @@ export default function FeePaymentsPage() {
                   <p className="text-sm font-bold">{selectedPayment?.student}</p>
                   <div className="flex items-center gap-2">
                     <p className="text-[10px] font-black uppercase text-primary bg-primary/5 inline-block px-1.5 py-0.5 rounded">
-                      {selectedPayment?.class}
+                      {formatClassWithYear(
+                        resolveClassName(selectedPayment?.class),
+                        selectedPayment?.academicYear || academicYear
+                      )}
                     </p>
                     <p className="text-[10px] font-mono font-bold text-muted-foreground">
                       Adm: {selectedPayment?.admissionNumber}
@@ -771,7 +833,7 @@ export default function FeePaymentsPage() {
                           </div>
                           <div className="text-right">
                             <span className="text-[10px] uppercase font-bold text-primary block">
-                              {s.className}
+                              {formatClassLabel(s.className)}
                             </span>
                             {s.totalFee > 0 && (
                               <span className="text-[10px] font-mono text-red-600 font-semibold">
@@ -1010,146 +1072,156 @@ export default function FeePaymentsPage() {
         </DialogContent>
       </Dialog>
 
-      {/* Printable Receipt Area */}
-      <div
-        className="hidden print:block fixed inset-0 bg-white z-[9999] p-8"
-        id="printable-receipt"
-      >
-        <style
-          dangerouslySetInnerHTML={{
-            __html: `
-              @media print {
-                body * { visibility: hidden; }
-                #printable-receipt, #printable-receipt * { visibility: visible; }
-                #printable-receipt {
-                  position: absolute;
-                  left: 0;
-                  top: 0;
-                  width: 100%;
-                  background: white !important;
-                }
-                @page { size: auto; margin: 10mm; }
-              }
-            `,
-          }}
-        />
-        <div className="max-w-[800px] mx-auto border-2 border-black p-8 bg-white text-black">
-          <div className="flex justify-between items-start border-b-2 border-black pb-6 mb-6">
-            <div className="space-y-1">
-              <h1 className="text-2xl font-black uppercase tracking-tighter">
-                {activeSchool?.name || schoolName || 'SCHOOL ERP'}
-              </h1>
-              {activeSchool?.address && (
-                <p className="text-xs font-bold uppercase">{activeSchool.address}</p>
-              )}
-              {(activeSchool?.phone || activeSchool?.email) && (
-                <p className="text-xs font-bold uppercase">
-                  {activeSchool?.phone ? `Phone: ${activeSchool.phone}` : ''}
-                  {activeSchool?.phone && activeSchool?.email ? ' | ' : ''}
-                  {activeSchool?.email ? `Email: ${activeSchool.email}` : ''}
-                </p>
-              )}
-            </div>
-            <div className="text-right">
-              <h2 className="text-xl font-black bg-black text-white px-4 py-1 inline-block mb-2">
-                FEE RECEIPT
-              </h2>
-              <p className="text-sm font-mono font-bold tracking-widest">
-                {selectedPayment?.id}
-              </p>
-              <p className="text-[10px] font-black uppercase mt-1">
-                Status: {selectedPayment?.status}
-              </p>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-12 mb-8">
-            <div className="space-y-3">
-              <div>
-                <p className="text-[10px] font-black uppercase text-gray-500">Student Name</p>
-                <p className="text-lg font-black uppercase">{selectedPayment?.student}</p>
+      {/* Printable Receipt Area (portaled to body for clean single-page printing) */}
+      {isMounted &&
+        createPortal(
+          <div className="hidden print:block bg-white p-8" id="printable-receipt">
+            <style
+              dangerouslySetInnerHTML={{
+                __html: `
+                  @media print {
+                    body > *:not(#printable-receipt) { display: none !important; }
+                    html, body {
+                      height: auto !important;
+                      margin: 0 !important;
+                      padding: 0 !important;
+                      background: white !important;
+                    }
+                    #printable-receipt {
+                      display: block !important;
+                      position: static !important;
+                      width: 100% !important;
+                      background: white !important;
+                    }
+                    @page { size: auto; margin: 10mm; }
+                  }
+                `,
+              }}
+            />
+            <div className="max-w-[800px] mx-auto border-2 border-black p-8 bg-white text-black">
+              <div className="flex justify-between items-start border-b-2 border-black pb-6 mb-6">
+                <div className="space-y-1">
+                  <h1 className="text-2xl font-black uppercase tracking-tighter">
+                    {activeSchool?.name || schoolName || 'SCHOOL ERP'}
+                  </h1>
+                  {activeSchool?.address && (
+                    <p className="text-xs font-bold uppercase">{activeSchool.address}</p>
+                  )}
+                  {(activeSchool?.phone || activeSchool?.email) && (
+                    <p className="text-xs font-bold uppercase">
+                      {activeSchool?.phone ? `Phone: ${activeSchool.phone}` : ''}
+                      {activeSchool?.phone && activeSchool?.email ? ' | ' : ''}
+                      {activeSchool?.email ? `Email: ${activeSchool.email}` : ''}
+                    </p>
+                  )}
+                </div>
+                <div className="text-right">
+                  <h2 className="text-xl font-black bg-black text-white px-4 py-1 inline-block mb-2">
+                    FEE RECEIPT
+                  </h2>
+                  <p className="text-sm font-mono font-bold tracking-widest">
+                    {selectedPayment?.id}
+                  </p>
+                  <p className="text-[10px] font-black uppercase mt-1">
+                    Status: {selectedPayment?.status}
+                  </p>
+                </div>
               </div>
-              <div>
-                <p className="text-[10px] font-black uppercase text-gray-500">
-                  Admission Number
-                </p>
-                <p className="text-sm font-mono font-bold">
-                  {selectedPayment?.admissionNumber}
-                </p>
+
+              <div className="grid grid-cols-2 gap-12 mb-8">
+                <div className="space-y-3">
+                  <div>
+                    <p className="text-[10px] font-black uppercase text-gray-500">Student Name</p>
+                    <p className="text-lg font-black uppercase">{selectedPayment?.student}</p>
+                  </div>
+                  <div>
+                    <p className="text-[10px] font-black uppercase text-gray-500">
+                      Admission Number
+                    </p>
+                    <p className="text-sm font-mono font-bold">
+                      {selectedPayment?.admissionNumber}
+                    </p>
+                  </div>
+                </div>
+                <div className="space-y-3 text-right">
+                  <div>
+                    <p className="text-[10px] font-black uppercase text-gray-500">Class</p>
+                    <p className="text-sm font-black uppercase">
+                      {formatClassWithYear(
+                        resolveClassName(selectedPayment?.class),
+                        selectedPayment?.academicYear || academicYear
+                      )}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[10px] font-black uppercase text-gray-500">Receipt Date</p>
+                    <p className="text-sm font-bold">{selectedPayment?.date}</p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="border-t border-b border-black py-4 mb-8">
+                <table className="w-full">
+                  <thead>
+                    <tr className="text-[10px] font-black uppercase border-b border-black/10">
+                      <th className="py-2 text-left">Description</th>
+                      <th className="py-2 text-left">Payment Mode</th>
+                      <th className="py-2 text-right">Amount Paid</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr className="text-sm font-bold">
+                      <td className="py-4">{selectedPayment?.type}</td>
+                      <td className="py-4">{selectedPayment?.mode}</td>
+                      <td className="py-4 text-right font-mono text-lg">
+                        ₹{(selectedPayment?.amount || 0).toLocaleString()}
+                      </td>
+                    </tr>
+                  </tbody>
+                  {selectedPayment?.balanceAfterPayment !== undefined && (
+                    <tfoot>
+                      <tr className="border-t border-black">
+                        <td colSpan={2} className="py-3 text-right font-bold uppercase text-xs">
+                          Remaining Balance
+                        </td>
+                        <td className="py-3 text-right font-bold font-mono text-base">
+                          ₹{selectedPayment.balanceAfterPayment.toLocaleString()}
+                        </td>
+                      </tr>
+                    </tfoot>
+                  )}
+                </table>
+              </div>
+
+              <div className="grid grid-cols-2 gap-8 mb-8">
+                <div className="p-4 bg-gray-50 border border-black/10 rounded">
+                  <p className="text-[10px] font-black uppercase text-gray-500 mb-1">
+                    Transaction Reference
+                  </p>
+                  <p className="text-xs font-mono font-bold">
+                    {formatPaymentReference(selectedPayment)}
+                  </p>
+                  <p className="text-[10px] text-gray-600 mt-1">
+                    {selectedPayment?.paidByRole === 'PARENT'
+                      ? 'Paid Online via Parent Portal'
+                      : `Collected by ${selectedPayment?.collectedBy || 'School Admin'}`}
+                  </p>
+                </div>
+                <div className="flex flex-col justify-end text-right">
+                  <div className="h-12 w-32 border-b border-black ml-auto mb-2 opacity-25" />
+                  <p className="text-[10px] font-black uppercase tracking-widest">
+                    Authorized Signatory
+                  </p>
+                </div>
+              </div>
+
+              <div className="text-center pt-6 border-t border-black/10 text-[9px] font-bold uppercase tracking-widest text-gray-400">
+                System Generated Fee Receipt • {selectedPayment?.id}
               </div>
             </div>
-            <div className="space-y-3 text-right">
-              <div>
-                <p className="text-[10px] font-black uppercase text-gray-500">Class</p>
-                <p className="text-sm font-black uppercase">{selectedPayment?.class}</p>
-              </div>
-              <div>
-                <p className="text-[10px] font-black uppercase text-gray-500">Receipt Date</p>
-                <p className="text-sm font-bold">{selectedPayment?.date}</p>
-              </div>
-            </div>
-          </div>
-
-          <div className="border-t border-b border-black py-4 mb-8">
-            <table className="w-full">
-              <thead>
-                <tr className="text-[10px] font-black uppercase border-b border-black/10">
-                  <th className="py-2 text-left">Description</th>
-                  <th className="py-2 text-left">Payment Mode</th>
-                  <th className="py-2 text-right">Amount Paid</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr className="text-sm font-bold">
-                  <td className="py-4">{selectedPayment?.type}</td>
-                  <td className="py-4">{selectedPayment?.mode}</td>
-                  <td className="py-4 text-right font-mono text-lg">
-                    ₹{(selectedPayment?.amount || 0).toLocaleString()}
-                  </td>
-                </tr>
-              </tbody>
-              {selectedPayment?.balanceAfterPayment !== undefined && (
-                <tfoot>
-                  <tr className="border-t border-black">
-                    <td colSpan={2} className="py-3 text-right font-bold uppercase text-xs">
-                      Remaining Balance
-                    </td>
-                    <td className="py-3 text-right font-bold font-mono text-base">
-                      ₹{selectedPayment.balanceAfterPayment.toLocaleString()}
-                    </td>
-                  </tr>
-                </tfoot>
-              )}
-            </table>
-          </div>
-
-          <div className="grid grid-cols-2 gap-8 mb-8">
-            <div className="p-4 bg-gray-50 border border-black/10 rounded">
-              <p className="text-[10px] font-black uppercase text-gray-500 mb-1">
-                Transaction Reference
-              </p>
-              <p className="text-xs font-mono font-bold">
-                {formatPaymentReference(selectedPayment)}
-              </p>
-              <p className="text-[10px] text-gray-600 mt-1">
-                {selectedPayment?.paidByRole === 'PARENT'
-                  ? 'Paid Online via Parent Portal'
-                  : `Collected by ${selectedPayment?.collectedBy || 'School Admin'}`}
-              </p>
-            </div>
-            <div className="flex flex-col justify-end text-right">
-              <div className="h-12 w-32 border-b border-black ml-auto mb-2 opacity-25" />
-              <p className="text-[10px] font-black uppercase tracking-widest">
-                Authorized Signatory
-              </p>
-            </div>
-          </div>
-
-          <div className="text-center pt-6 border-t border-black/10 text-[9px] font-bold uppercase tracking-widest text-gray-400">
-            System Generated Fee Receipt • {selectedPayment?.id}
-          </div>
-        </div>
-      </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 }

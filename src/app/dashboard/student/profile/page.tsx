@@ -23,6 +23,7 @@ export default function StudentProfilePage() {
     schoolName,
     studentName,
     studentClass,
+    studentClassWithYear,
     rollNo,
     admissionNo,
     address,
@@ -84,7 +85,7 @@ export default function StudentProfilePage() {
                 <h2 className="text-2xl font-bold">{studentName}</h2>
                 <div className="flex flex-wrap gap-2 mt-2">
                   <Badge variant="secondary" className="font-semibold">
-                    {studentClass || 'Unassigned Class'}
+                    {studentClassWithYear || 'Unassigned Class'}
                   </Badge>
                   <Badge variant="secondary" className="font-semibold">
                     Roll No. {rollNo || '—'}
@@ -169,7 +170,7 @@ export default function StudentProfilePage() {
               Academic Details
             </h3>
             <div className="grid md:grid-cols-2 lg:grid-cols-4 gap-4">
-              <DetailItem icon={BookOpen} label="Class" value={studentClass || '—'} />
+              <DetailItem icon={BookOpen} label="Class" value={studentClassWithYear || '—'} />
               <DetailItem icon={Award} label="Roll Number" value={rollNo || '—'} />
               <DetailItem icon={User} label="Class Teacher" value={classTeacherName} />
               <DetailItem icon={User} label="Parent / Guardian" value={parentName} />

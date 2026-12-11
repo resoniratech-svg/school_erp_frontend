@@ -3,17 +3,23 @@
 import { useMemo, useState } from 'react';
 import { Calendar, Eye, X, Search, Image as ImageIcon } from 'lucide-react';
 import { GalleryAlbum, useGalleryStore } from '@/stores/gallery.store';
-import { matchesTenantScope } from '@/stores/school.store';
-import {
-  normalizeClassKey,
-  useParentStudentData,
-} from '@/hooks/useParentStudentData';
+import { matchesTenantAndYearScope } from '@/stores/school.store';
+import { useParentStudentData } from '@/hooks/useParentStudentData';
+import { formatClassWithYear, useSchoolClasses } from '@/hooks/useSchoolClasses';
 import { categories } from '@/data/gallery-data';
 import { Badge } from '@/components/ui/badge';
 
 export default function StudentGalleryPage() {
-  const { schoolId, schoolName, studentId, studentClass, studentName } =
-    useParentStudentData();
+  const {
+    schoolId,
+    schoolName,
+    studentId,
+    studentAcademicYear,
+    studentClass,
+    studentClassWithYear,
+    studentName,
+  } = useParentStudentData();
+  const { matchesClass } = useSchoolClasses(studentAcademicYear);
   const { albums: galleryData } = useGalleryStore();
 
   const [showImageModal, setShowImageModal] = useState(false);
@@ -24,16 +30,14 @@ export default function StudentGalleryPage() {
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [searchQuery, setSearchQuery] = useState('');
 
-  const studentClassKey = normalizeClassKey(studentClass);
-
   const filteredGallery = useMemo(() => {
     return galleryData.filter((album) => {
-      if (!matchesTenantScope(album, schoolId)) return false;
+      if (!matchesTenantAndYearScope(album, schoolId, studentAcademicYear)) return false;
       if (album.includeParents === false) return false;
 
       // Class match: ALL classes or child's class
       if (album.targetClass && album.targetClass !== 'ALL') {
-        if (!studentClass || normalizeClassKey(album.targetClass) !== studentClassKey) {
+        if (!studentClass || !matchesClass(album.targetClass, studentClass)) {
           return false;
         }
       }
@@ -55,8 +59,9 @@ export default function StudentGalleryPage() {
   }, [
     galleryData,
     schoolId,
+    studentAcademicYear,
     studentClass,
-    studentClassKey,
+    matchesClass,
     studentId,
     selectedCategory,
     searchQuery,
@@ -68,7 +73,7 @@ export default function StudentGalleryPage() {
         <h1 className="text-3xl font-bold tracking-tight">Photo Gallery</h1>
         <p className="text-muted-foreground mt-1">
           Photos shared for {studentName}
-          {studentClass ? ` (${studentClass})` : ''}
+          {studentClass ? ` (${studentClassWithYear})` : ''}
           {schoolName ? ` at ${schoolName}` : ''}
         </p>
       </div>
@@ -144,7 +149,7 @@ export default function StudentGalleryPage() {
                     ? `Shared with ${studentName}`
                     : !album.targetClass || album.targetClass === 'ALL'
                       ? 'All Classes'
-                      : album.targetClass}
+                      : formatClassWithYear(album.targetClass, album.academicYear || studentAcademicYear)}
                 </Badge>
                 {album.uploadedByName && (
                   <Badge variant="secondary" className="text-[11px]">

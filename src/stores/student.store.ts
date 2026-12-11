@@ -1,9 +1,11 @@
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
+import { getActiveTenantScope } from '@/hooks/useActiveTenant';
 
 export interface StudentRecord {
   id: string;
   tenantId: string;
+  academicYear?: string;
   admissionNo: string;
   rollNo?: string;
   name: string;
@@ -41,8 +43,10 @@ export const useStudentStore = create<StudentState>()(
       students: INITIAL_STUDENTS,
 
       addStudent: (student) => {
+        const { academicYear } = getActiveTenantScope();
         const newStudent: StudentRecord = {
           ...student,
+          academicYear: student.academicYear || academicYear,
           id: `STD-${Date.now()}`,
         };
         set((state) => ({
@@ -73,20 +77,12 @@ export const useStudentStore = create<StudentState>()(
     }),
     {
       name: 'school-erp-students',
-      version: 2,
+      version: 3,
       migrate: (persistedState: any, version: number) => {
-        if (!persistedState || !Array.isArray(persistedState.students)) {
-          return persistedState;
+        if (version < 3) {
+          return { students: [] };
         }
-        return {
-          ...persistedState,
-          students:
-            version < 2
-              ? persistedState.students.filter(
-                  (s: any) => s.tenantId !== 'tenant-1' && s.tenantId !== 'tenant-2'
-                )
-              : persistedState.students,
-        };
+        return persistedState;
       },
       storage: createJSONStorage(() => localStorage),
     }

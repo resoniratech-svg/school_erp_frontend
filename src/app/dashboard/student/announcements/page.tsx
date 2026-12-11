@@ -10,28 +10,34 @@ import {
   Users,
   Search,
 } from 'lucide-react';
-import { matchesTenantScope } from '@/stores/school.store';
+import { matchesTenantAndYearScope } from '@/stores/school.store';
 import { useParentStudentData } from '@/hooks/useParentStudentData';
+import { formatClassWithYear, useSchoolClasses } from '@/hooks/useSchoolClasses';
 import {
   isAnnouncementVisibleToParents,
-  normalizeAnnouncementClassKey,
   useAnnouncementStore,
 } from '@/stores/announcement.store';
 import { Badge } from '@/components/ui/badge';
 
 export default function StudentAnnouncementsPage() {
-  const { schoolId, schoolName, studentClass, studentName } = useParentStudentData();
+  const {
+    schoolId,
+    schoolName,
+    studentAcademicYear,
+    studentClass,
+    studentClassWithYear,
+    studentName,
+  } = useParentStudentData();
+  const { matchesClass } = useSchoolClasses(studentAcademicYear);
   const { announcements: allAnnouncements } = useAnnouncementStore();
 
   const [searchQuery, setSearchQuery] = useState('');
   const [priorityFilter, setPriorityFilter] = useState<string>('ALL');
 
-  const childClassKey = normalizeAnnouncementClassKey(studentClass);
-
   const visibleAnnouncements = useMemo(() => {
     return allAnnouncements
       .filter((a) => {
-        if (!matchesTenantScope(a, schoolId)) return false;
+        if (!matchesTenantAndYearScope(a, schoolId, studentAcademicYear)) return false;
 
         // Strictly respect Parent Portal toggle (With Parent Portal vs Without Parent Portal)
         if (!isAnnouncementVisibleToParents(a)) return false;
@@ -39,10 +45,10 @@ export default function StudentAnnouncementsPage() {
         // Match All Classes or child's class
         if (!a.targetClass || a.targetClass === 'ALL') return true;
         if (!studentClass) return false;
-        return normalizeAnnouncementClassKey(a.targetClass) === childClassKey;
+        return matchesClass(a.targetClass, studentClass);
       })
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-  }, [allAnnouncements, schoolId, studentClass, childClassKey]);
+  }, [allAnnouncements, schoolId, studentAcademicYear, studentClass, matchesClass]);
 
   const filteredAnnouncements = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -94,7 +100,7 @@ export default function StudentAnnouncementsPage() {
           <h1 className="text-3xl font-bold tracking-tight">Announcements</h1>
           {studentClass && (
             <Badge variant="secondary" className="text-xs font-semibold">
-              {studentClass}
+              {studentClassWithYear}
             </Badge>
           )}
         </div>
@@ -196,7 +202,7 @@ export default function StudentAnnouncementsPage() {
                 <Badge variant="secondary" className="text-xs">
                   {!item.targetClass || item.targetClass === 'ALL'
                     ? 'All Classes'
-                    : item.targetClass}
+                    : formatClassWithYear(item.targetClass, item.academicYear || studentAcademicYear)}
                 </Badge>
               </div>
               <h3 className="text-lg font-semibold mb-1.5">{item.title}</h3>

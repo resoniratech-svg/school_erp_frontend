@@ -3,7 +3,7 @@
 import { useMemo, useState } from 'react';
 import { useLeaveStore } from '@/stores/leave.store';
 import { useAuthStore } from '@/stores/auth.store';
-import { useStudentStore } from '@/stores/student.store';
+import { useParentStudentData } from '@/hooks/useParentStudentData';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -15,28 +15,20 @@ import { Loader2 } from 'lucide-react';
 
 export default function StudentLeavePage() {
   const { user } = useAuthStore();
-  const { students } = useStudentStore();
+  const {
+    schoolId,
+    studentId,
+    studentName,
+    studentClass,
+    studentClassWithYear,
+    rollNo,
+    parentName,
+  } = useParentStudentData();
   const {
     persistedStudentLeaves,
     applyLeave,
     isSubmitting,
   } = useLeaveStore();
-
-  const linkedStudent = useMemo(() => {
-    if (!user?.studentId) return null;
-    return students.find((s) => s.id === user.studentId) || null;
-  }, [students, user?.studentId]);
-
-  const studentId = linkedStudent?.id || user?.studentId || undefined;
-  const studentName = linkedStudent?.name || user?.studentName || user?.firstName || 'Student';
-  const studentClass = linkedStudent?.class || user?.assignedClass || '';
-  const rollNo = linkedStudent?.rollNo || user?.rollNo || '';
-  const schoolId = linkedStudent?.tenantId || user?.tenantId || undefined;
-  const parentName =
-    linkedStudent?.parentName ||
-    linkedStudent?.fatherName ||
-    `${user?.firstName || ''} ${user?.lastName || ''}`.trim() ||
-    'Parent';
 
   const visibleLeaves = useMemo(() => {
     return persistedStudentLeaves.filter((leave) => {
@@ -61,8 +53,8 @@ export default function StudentLeavePage() {
         reason: reason.trim(),
         userId: user?.id,
         userName: studentName,
-        tenantId: schoolId,
-        studentId,
+        tenantId: schoolId || undefined,
+        studentId: studentId || undefined,
         studentName,
         rollNo: rollNo || undefined,
         className: studentClass || undefined,
@@ -85,7 +77,7 @@ export default function StudentLeavePage() {
           <h1 className="text-3xl font-bold tracking-tight">My Leaves</h1>
           {studentClass && (
             <Badge variant="secondary" className="text-xs font-semibold">
-              {studentName} • {studentClass}
+              {studentName} • {studentClassWithYear}
               {rollNo ? ` • Roll #${rollNo}` : ''}
             </Badge>
           )}
@@ -102,7 +94,7 @@ export default function StudentLeavePage() {
             <CardTitle>Apply for Leave</CardTitle>
             <CardDescription>
               Submit a leave request for {studentName}
-              {studentClass ? ` (${studentClass})` : ''}
+              {studentClass ? ` (${studentClassWithYear})` : ''}
             </CardDescription>
           </CardHeader>
           <CardContent>

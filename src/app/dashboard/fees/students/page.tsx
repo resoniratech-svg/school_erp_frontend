@@ -25,10 +25,13 @@ import { cn } from '@/lib/utils';
 import { PaymentRecord, resolveStudentEffectiveFee, useFeeStore } from '@/stores/fee.store';
 import { useIsSuperAdmin } from '@/stores/auth.store';
 import { useStudentStore } from '@/stores/student.store';
-import { useClassStore } from '@/stores/class.store';
-import { TEACHER_CLASS_OPTIONS } from '@/stores/teacher.store';
-import { matchesTenantScope } from '@/stores/school.store';
+import {
+  matchesAcademicYearScope,
+  matchesTenantAndYearScope,
+  matchesTenantScope,
+} from '@/stores/school.store';
 import { useActiveTenant } from '@/hooks/useActiveTenant';
+import { useSchoolClasses } from '@/hooks/useSchoolClasses';
 import {
   FeeCategory,
   StudentFeeDiscountMode,
@@ -98,9 +101,14 @@ export default function StudentFeesPage() {
   const classParam = searchParams.get('classId') || searchParams.get('class') || '';
 
   const isSuperAdmin = useIsSuperAdmin();
-  const { schoolId, schoolName } = useActiveTenant();
+  const { schoolId, schoolName, academicYear } = useActiveTenant();
+  const {
+    classNames: availableClasses,
+    matchesClass,
+    resolveClassName,
+    formatClassLabel,
+  } = useSchoolClasses();
   const { students: allStudents } = useStudentStore();
-  const { allClasses } = useClassStore();
   const {
     allStructures,
     allStudentFees,
@@ -110,21 +118,8 @@ export default function StudentFeesPage() {
     clearStudentFeeOverride,
   } = useFeeStore();
 
-  const availableClasses = useMemo(() => {
-    const list: string[] = [...TEACHER_CLASS_OPTIONS];
-    const seen = new Set(list.map((c) => normalizeClassKey(c)));
-    const customClasses = allClasses.filter((c) => matchesTenantScope(c, schoolId));
-    for (const c of customClasses) {
-      const key = normalizeClassKey(c.name);
-      if (!seen.has(key)) {
-        seen.add(key);
-        list.push(c.name);
-      }
-    }
-    return list;
-  }, [allClasses, schoolId]);
-
   const [selectedClass, setSelectedClass] = useState<string>('');
+  const selectedClassLabel = formatClassLabel(selectedClass);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | ComputedFeeStatus>('ALL');
 
@@ -149,21 +144,21 @@ export default function StudentFeesPage() {
   }, [classParam, availableClasses]);
 
   const schoolStudents = useMemo(
-    () => allStudents.filter((s) => matchesTenantScope(s, schoolId)),
-    [allStudents, schoolId]
+    () =>
+      allStudents.filter((s) =>
+        matchesTenantAndYearScope(s, schoolId, academicYear)
+      ),
+    [allStudents, schoolId, academicYear]
   );
 
   const classStudentCounts = useMemo(() => {
     const map = new Map<string, number>();
     for (const cls of availableClasses) {
-      const clsKey = normalizeClassKey(cls);
-      const count = schoolStudents.filter(
-        (s) => normalizeClassKey(s.class) === clsKey
-      ).length;
+      const count = schoolStudents.filter((s) => matchesClass(s.class, cls)).length;
       map.set(cls, count);
     }
     return map;
-  }, [availableClasses, schoolStudents]);
+  }, [availableClasses, schoolStudents, matchesClass]);
 
   const selectedClassKey = normalizeClassKey(selectedClass);
 
@@ -172,10 +167,10 @@ export default function StudentFeesPage() {
     if (!selectedClass) return [];
     return allStructures.filter(
       (st) =>
-        matchesTenantScope(st, schoolId) &&
-        normalizeClassKey(st.className || st.classId) === selectedClassKey
+        matchesTenantAndYearScope(st, schoolId, academicYear) &&
+        matchesClass(st.className || st.classId, selectedClass)
     );
-  }, [allStructures, schoolId, selectedClass, selectedClassKey]);
+  }, [allStructures, schoolId, academicYear, selectedClass, matchesClass]);
 
   const classStructureTotal = useMemo(
     () => classStructures.reduce((sum, st) => sum + (st.totalAmount || 0), 0),
@@ -187,7 +182,7 @@ export default function StudentFeesPage() {
     if (!selectedClass) return [];
 
     const studentsInClass = schoolStudents
-      .filter((s) => normalizeClassKey(s.class) === selectedClassKey)
+      .filter((s) => matchesClass(s.class, selectedClass))
       .sort((a, b) => {
         const rollA = Number.parseInt(a.rollNo || '', 10);
         const rollB = Number.parseInt(b.rollNo || '', 10);
@@ -203,7 +198,9 @@ export default function StudentFeesPage() {
 
       const matchedOverride =
         studentFeeOverrides.find(
-          (o) => o.studentId === student.id && matchesTenantScope(o, schoolId)
+          (o) =>
+            o.studentId === student.id &&
+            matchesTenantAndYearScope(o, schoolId, academicYear)
         ) || null;
 
       const matchedFeeAccount = allStudentFees.find(
@@ -217,11 +214,11 @@ export default function StudentFeesPage() {
       const paymentsForStudent = allPayments
         .filter(
           (p) =>
-            matchesTenantScope(p, schoolId) &&
+            matchesTenantAndYearScope(p, schoolId, academicYear) &&
             (p.studentId === student.id ||
               (admLower && (p.admissionNumber || '').trim().toLowerCase() === admLower) ||
               (p.student.trim().toLowerCase() === nameLower &&
-                (!p.class || normalizeClassKey(p.class) === selectedClassKey)))
+                (!p.class || matchesClass(p.class, selectedClass))))
         )
         .sort((a, b) => b.date.localeCompare(a.date));
 
@@ -248,7 +245,7 @@ export default function StudentFeesPage() {
         rollNo: student.rollNo || '-',
         admissionNo: student.admissionNo || '-',
         studentName: student.name,
-        className: student.class,
+        className: resolveClassName(student.class),
         baseFee: effective.baseFee,
         discountAmount: effective.discountAmount,
         totalFee: effective.totalFee,
@@ -261,12 +258,14 @@ export default function StudentFeesPage() {
     });
   }, [
     selectedClass,
-    selectedClassKey,
+    matchesClass,
+    resolveClassName,
     schoolStudents,
     studentFeeOverrides,
     allStudentFees,
     allPayments,
     schoolId,
+    academicYear,
     classStructureTotal,
   ]);
 
@@ -531,7 +530,7 @@ export default function StudentFeesPage() {
             <option value="">Select Class</option>
             {availableClasses.map((cls) => (
               <option key={cls} value={cls}>
-                {cls} ({classStudentCounts.get(cls) || 0})
+                {formatClassLabel(cls)} ({classStudentCounts.get(cls) || 0})
               </option>
             ))}
           </select>
@@ -581,7 +580,7 @@ export default function StudentFeesPage() {
                   )}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-semibold text-sm">{cls}</span>
+                    <span className="font-semibold text-sm">{formatClassLabel(cls)}</span>
                     <Badge variant={isSelected ? 'default' : 'secondary'} className="text-xs">
                       {count}
                     </Badge>
@@ -616,7 +615,7 @@ export default function StudentFeesPage() {
               <CardContent className="p-4 flex items-center justify-between">
                 <div>
                   <p className="text-xs text-muted-foreground font-medium">
-                    Students in {selectedClass}
+                    Students in {selectedClassLabel}
                   </p>
                   <p className="text-2xl font-bold mt-1">{classSummary.totalStudents}</p>
                 </div>
@@ -662,10 +661,10 @@ export default function StudentFeesPage() {
             <CardHeader className="bg-muted/20 border-b">
               <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
                 <div>
-                  <CardTitle className="text-lg">{selectedClass} — Student Accounts</CardTitle>
+                  <CardTitle className="text-lg">{selectedClassLabel} — Student Accounts</CardTitle>
                   <CardDescription>
                     Showing {filteredRows.length} of {classStudentRows.length} student(s) in{' '}
-                    {selectedClass}
+                    {selectedClassLabel}
                   </CardDescription>
                 </div>
 
@@ -745,7 +744,7 @@ export default function StudentFeesPage() {
                               <p className="text-sm font-semibold">{row.studentName}</p>
                               <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
                                 <span className="text-xs text-muted-foreground">
-                                  {row.className}
+                                  {formatClassLabel(row.className)}
                                 </span>
                                 {row.override && row.override.mode !== 'NONE' && (
                                   <Badge
@@ -848,10 +847,10 @@ export default function StudentFeesPage() {
                         >
                           <Search className="h-10 w-10 mx-auto mb-3 opacity-20" />
                           <p className="font-semibold text-foreground">
-                            No students found in {selectedClass}
+                            No students found in {selectedClassLabel}
                           </p>
                           <p className="text-sm mt-1">
-                            Enroll students in {selectedClass} or clear your search/status filter.
+                            Enroll students in {selectedClassLabel} or clear your search/status filter.
                           </p>
                         </td>
                       </tr>
@@ -873,7 +872,7 @@ export default function StudentFeesPage() {
               Individual Student Fee — {feeTarget?.studentName}
             </DialogTitle>
             <DialogDescription>
-              {feeTarget?.className} • Adm: {feeTarget?.admissionNo} • Class Base Fee: ₹
+              {feeTarget?.className ? formatClassLabel(feeTarget.className) : ''} • Adm: {feeTarget?.admissionNo} • Class Base Fee: ₹
               {classStructureTotal.toLocaleString()}
             </DialogDescription>
           </DialogHeader>

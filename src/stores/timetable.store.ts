@@ -1,5 +1,7 @@
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
+import { getActiveTenantScope } from '@/hooks/useActiveTenant';
+import { normalizeAcademicYear } from '@/stores/school.store';
 
 export const TIMETABLE_DAYS = [
   'Monday',
@@ -28,8 +30,9 @@ export interface TimetableCell {
 }
 
 export interface ClassTimetable {
-  id: string; // `${tenantId}::${normalizedClassKey}`
+  id: string; // `${tenantId}::${academicYear}::${normalizedClassKey}`
   tenantId: string;
+  academicYear?: string;
   className: string;
   timeSlots: string[];
   grid: Record<string, Record<string, TimetableCell>>;
@@ -64,6 +67,7 @@ interface TimetableState {
   timetables: ClassTimetable[];
   saveClassTimetable: (params: {
     tenantId: string;
+    academicYear?: string;
     className: string;
     timeSlots: string[];
     grid: Record<string, Record<string, TimetableCell>>;
@@ -76,9 +80,19 @@ export const useTimetableStore = create<TimetableState>()(
     (set) => ({
       timetables: [],
 
-      saveClassTimetable: ({ tenantId, className, timeSlots, grid, updatedBy }) => {
+      saveClassTimetable: ({
+        tenantId,
+        academicYear,
+        className,
+        timeSlots,
+        grid,
+        updatedBy,
+      }) => {
+        const activeYear =
+          normalizeAcademicYear(academicYear) ||
+          getActiveTenantScope().academicYear;
         const classKey = normalizeTimetableClassKey(className);
-        const id = `${tenantId}::${classKey}`;
+        const id = `${tenantId}::${activeYear}::${classKey}`;
         const now = new Date().toISOString();
 
         set((state) => {
@@ -87,6 +101,7 @@ export const useTimetableStore = create<TimetableState>()(
           const updated: ClassTimetable = {
             id,
             tenantId,
+            academicYear: activeYear,
             className,
             timeSlots: [...timeSlots],
             grid,
@@ -104,7 +119,13 @@ export const useTimetableStore = create<TimetableState>()(
     }),
     {
       name: 'school-erp-timetables',
-      version: 1,
+      version: 2,
+      migrate: (persistedState: any, version: number) => {
+        if (version < 2) {
+          return { timetables: [] };
+        }
+        return persistedState;
+      },
       storage: createJSONStorage(() => localStorage),
     }
   )

@@ -5,18 +5,21 @@ import {
   BookOpen,
   Clock,
   Coffee,
-  MapPin,
   Pencil,
   Plus,
   Save,
   Trash2,
-  User,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 import { useAuthStore } from '@/stores/auth.store';
 import { useActiveTenant } from '@/hooks/useActiveTenant';
-import { matchesTenantScope } from '@/stores/school.store';
+import { useSchoolClasses } from '@/hooks/useSchoolClasses';
+import {
+  DEFAULT_ACADEMIC_YEAR,
+  matchesTenantAndYearScope,
+  matchesTenantScope,
+} from '@/stores/school.store';
 import {
   createDefaultTimetableGrid,
   DEFAULT_TIME_SLOTS,
@@ -114,7 +117,6 @@ export interface ClassTimetableEditorProps {
   subtitle: string;
   selectedClass: string;
   readOnly?: boolean;
-  defaultTeacherName?: string;
   headerRight?: React.ReactNode;
   emptyStateMessage?: string;
 }
@@ -124,20 +126,21 @@ export default function ClassTimetableEditor({
   subtitle,
   selectedClass,
   readOnly = false,
-  defaultTeacherName = '',
   headerRight,
   emptyStateMessage = 'Please select a class to view or fix its timetable.',
 }: ClassTimetableEditorProps) {
   const { user } = useAuthStore();
-  const { schoolId } = useActiveTenant();
+  const { schoolId, academicYear } = useActiveTenant();
+  const { matchesClass, formatClassLabel } = useSchoolClasses();
+  const selectedClassLabel = formatClassLabel(selectedClass);
   const { timetables, saveClassTimetable } = useTimetableStore();
   const { subjects, ensureDefaultsForTenant } = useSubjectStore();
 
   useEffect(() => {
     if (schoolId) {
-      ensureDefaultsForTenant(schoolId);
+      ensureDefaultsForTenant(schoolId, academicYear);
     }
-  }, [schoolId, ensureDefaultsForTenant]);
+  }, [schoolId, academicYear, ensureDefaultsForTenant]);
 
   const classKey = useMemo(
     () => normalizeTimetableClassKey(selectedClass),
@@ -146,9 +149,21 @@ export default function ClassTimetableEditor({
 
   const savedTimetable = useMemo(() => {
     if (!schoolId || !selectedClass) return null;
-    const expectedId = `${schoolId}::${classKey}`;
-    return timetables.find((t) => t.id === expectedId) || null;
-  }, [timetables, schoolId, selectedClass, classKey]);
+    const yearId = `${schoolId}::${academicYear}::${classKey}`;
+    const legacyId = `${schoolId}::${classKey}`;
+    return (
+      timetables.find((t) => t.id === yearId) ||
+      (academicYear === DEFAULT_ACADEMIC_YEAR
+        ? timetables.find((t) => t.id === legacyId)
+        : undefined) ||
+      timetables.find(
+        (t) =>
+          matchesTenantAndYearScope(t, schoolId, academicYear) &&
+          matchesClass(t.className, selectedClass)
+      ) ||
+      null
+    );
+  }, [timetables, schoolId, academicYear, selectedClass, classKey, matchesClass]);
 
   const [timeSlots, setTimeSlots] = useState<string[]>(DEFAULT_TIME_SLOTS);
   const [grid, setGrid] = useState<Record<string, Record<string, TimetableCell>>>(() =>
@@ -171,15 +186,15 @@ export default function ClassTimetableEditor({
     const matched = subjects
       .filter(
         (s) =>
-          matchesTenantScope(s, schoolId) &&
+          matchesTenantAndYearScope(s, schoolId, academicYear) &&
           (s.classes.includes('ALL') ||
-            s.classes.some((c) => normalizeTimetableClassKey(c) === classKey))
+            s.classes.some((c) => matchesClass(c, selectedClass)))
       )
       .map((s) => s.name);
 
     const unique = Array.from(new Set([...matched, ...FALLBACK_SUBJECTS]));
     return unique.slice(0, 14);
-  }, [subjects, schoolId, selectedClass, classKey]);
+  }, [subjects, schoolId, academicYear, selectedClass, matchesClass]);
 
   // Edit Slot Modal State
   const [editingCell, setEditingCell] = useState<{
@@ -189,14 +204,10 @@ export default function ClassTimetableEditor({
   const [slotForm, setSlotForm] = useState<{
     type: TimetableSlotType;
     subject: string;
-    room: string;
-    teacherName: string;
     applyAllDays: boolean;
   }>({
     type: 'CLASS',
     subject: '',
-    room: '',
-    teacherName: '',
     applyAllDays: false,
   });
 
@@ -236,8 +247,6 @@ export default function ClassTimetableEditor({
     setSlotForm({
       type: existing?.type || 'CLASS',
       subject: existing?.type === 'CLASS' ? existing.subject : '',
-      room: existing?.room || '',
-      teacherName: existing?.teacherName || defaultTeacherName,
       applyAllDays: false,
     });
   };
@@ -259,8 +268,6 @@ export default function ClassTimetableEditor({
           : {
               type: 'CLASS',
               subject: slotForm.subject.trim(),
-              room: slotForm.room.trim() || undefined,
-              teacherName: slotForm.teacherName.trim() || undefined,
             };
 
     const nextGrid: Record<string, Record<string, TimetableCell>> = { ...grid };
@@ -425,7 +432,7 @@ export default function ClassTimetableEditor({
             <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">{title}</h1>
             {selectedClass && (
               <Badge variant="secondary" className="text-xs font-semibold">
-                {selectedClass}
+                {selectedClassLabel}
               </Badge>
             )}
           </div>
@@ -551,7 +558,7 @@ export default function ClassTimetableEditor({
                                     ? 'Interval'
                                     : isFree
                                       ? 'Free Period'
-                                      : selectedClass}
+                                      : selectedClassLabel}
                                 </span>
                                 {!readOnly && (
                                   <Pencil className="w-3 h-3 opacity-0 group-hover:opacity-70 transition-opacity shrink-0" />
@@ -581,23 +588,6 @@ export default function ClassTimetableEditor({
                                 </span>
                               </div>
                             </div>
-
-                            {!isBreak && !isFree && (slot.room || slot.teacherName) && (
-                              <div className="w-full flex flex-wrap items-center justify-between gap-1 text-[10px] font-semibold text-muted-foreground mt-2 border-t pt-2 border-primary/10">
-                                {slot.room && (
-                                  <span className="inline-flex items-center gap-0.5">
-                                    <MapPin className="w-3 h-3" />
-                                    {slot.room}
-                                  </span>
-                                )}
-                                {slot.teacherName && (
-                                  <span className="inline-flex items-center gap-0.5 truncate max-w-[90px]">
-                                    <User className="w-3 h-3" />
-                                    {slot.teacherName}
-                                  </span>
-                                )}
-                              </div>
-                            )}
                           </button>
                         </td>
                       );
@@ -621,7 +611,7 @@ export default function ClassTimetableEditor({
               Fix Period — {editingCell?.day} ({editingCell?.timeSlot})
             </DialogTitle>
             <DialogDescription>
-              Set the subject, break, or free period for {selectedClass}.
+              Set the subject, break, or free period for {selectedClassLabel}.
             </DialogDescription>
           </DialogHeader>
 
@@ -686,34 +676,6 @@ export default function ClassTimetableEditor({
                         {subj}
                       </button>
                     ))}
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div className="space-y-1.5">
-                    <Label htmlFor="slotRoom">Room No. (Optional)</Label>
-                    <Input
-                      id="slotRoom"
-                      placeholder="e.g. Room 101"
-                      value={slotForm.room}
-                      onChange={(e) =>
-                        setSlotForm((prev) => ({ ...prev, room: e.target.value }))
-                      }
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="slotTeacher">Teacher Name (Optional)</Label>
-                    <Input
-                      id="slotTeacher"
-                      placeholder="Teacher name"
-                      value={slotForm.teacherName}
-                      onChange={(e) =>
-                        setSlotForm((prev) => ({
-                          ...prev,
-                          teacherName: e.target.value,
-                        }))
-                      }
-                    />
                   </div>
                 </div>
               </>

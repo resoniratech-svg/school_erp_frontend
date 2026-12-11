@@ -26,6 +26,7 @@ export interface FeeStructure {
 export interface StudentFeeOverride {
   studentId: string;
   tenantId?: string;
+  academicYear?: string;
   admissionNumber?: string;
   studentName: string;
   className: string;

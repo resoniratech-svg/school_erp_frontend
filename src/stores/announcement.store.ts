@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
+import { getActiveTenantScope } from '@/hooks/useActiveTenant';
 
 export type AnnouncementAudience = 'All' | 'Parents' | 'Teachers' | 'Students';
 export type AnnouncementPriority = 'Low' | 'Medium' | 'High';
@@ -7,6 +8,7 @@ export type AnnouncementPriority = 'Low' | 'Medium' | 'High';
 export interface AnnouncementRecord {
   id: string;
   tenantId: string;
+  academicYear?: string;
   title: string;
   content: string;
   category: string;
@@ -48,8 +50,10 @@ export const useAnnouncementStore = create<AnnouncementState>()(
       announcements: [],
 
       addAnnouncement: (input) => {
+        const { academicYear } = getActiveTenantScope();
         const created: AnnouncementRecord = {
           ...input,
+          academicYear: input.academicYear || academicYear,
           id: `ANN-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           createdAt: new Date().toISOString(),
         };

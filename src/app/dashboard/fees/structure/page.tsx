@@ -21,9 +21,10 @@ import { toast } from 'sonner';
 import { useFeeStore } from '@/stores/fee.store';
 import { useIsSuperAdmin } from '@/stores/auth.store';
 import { useActiveTenant } from '@/hooks/useActiveTenant';
-import { matchesTenantScope } from '@/stores/school.store';
-import { TEACHER_CLASS_OPTIONS } from '@/stores/teacher.store';
-import { useClassStore } from '@/stores/class.store';
+import { useSchoolClasses } from '@/hooks/useSchoolClasses';
+import {
+  matchesTenantAndYearScope,
+} from '@/stores/school.store';
 import { FeeStructure } from '@/types/fee.types';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -39,7 +40,6 @@ import {
 
 const feeSchema = z.object({
   className: z.string().min(1, 'Class is required'),
-  academicYear: z.string().min(1, 'Academic year is required'),
 });
 
 type FeeFormValues = z.infer<typeof feeSchema>;
@@ -62,8 +62,14 @@ function getClassSortOrder(value?: string | null): number {
 
 export default function FeeStructurePage() {
   const isSuperAdmin = useIsSuperAdmin();
-  const { schoolId, schoolName } = useActiveTenant();
-  const { allClasses } = useClassStore();
+  const { schoolId, schoolName, academicYear } = useActiveTenant();
+  const {
+    classItems,
+    classNames: availableClasses,
+    matchesClass,
+    resolveClassName,
+    formatClassLabel,
+  } = useSchoolClasses();
   const {
     allStructures,
     fetchStructures,
@@ -78,29 +84,40 @@ export default function FeeStructurePage() {
   const [selectedViewStructure, setSelectedViewStructure] = useState<FeeStructure | null>(null);
   const [feeItems, setFeeItems] = useState<CustomFeeRow[]>([{ name: '', amount: '' }]);
 
-  const availableClasses = useMemo(() => {
-    const list: string[] = [...TEACHER_CLASS_OPTIONS];
-    const seen = new Set(list.map((c) => normalizeClassKey(c)));
-    const customClasses = allClasses.filter((c) => matchesTenantScope(c, schoolId));
-    for (const c of customClasses) {
-      const key = normalizeClassKey(c.name);
-      if (!seen.has(key)) {
-        seen.add(key);
-        list.push(c.name);
-      }
-    }
-    return list;
-  }, [allClasses, schoolId]);
-
   const schoolStructures = useMemo(() => {
+    const classOrderMap = new Map<string, number>();
+    availableClasses.forEach((cls, idx) => classOrderMap.set(cls, idx));
+
     return allStructures
-      .filter((s) => matchesTenantScope(s, schoolId))
+      .filter((s) => {
+        if (!matchesTenantAndYearScope(s, schoolId, academicYear)) return false;
+        const rawCls = s.className || s.classId;
+        if (!rawCls) return false;
+        return classItems.some((item) => matchesClass(rawCls, item.name));
+      })
       .sort((a, b) => {
-        const orderDiff = getClassSortOrder(a.className) - getClassSortOrder(b.className);
+        const nameA = resolveClassName(a.className || a.classId);
+        const nameB = resolveClassName(b.className || b.classId);
+        const idxA = classOrderMap.get(nameA);
+        const idxB = classOrderMap.get(nameB);
+        if (idxA !== undefined && idxB !== undefined && idxA !== idxB) {
+          return idxA - idxB;
+        }
+        const orderDiff = getClassSortOrder(nameA) - getClassSortOrder(nameB);
         if (orderDiff !== 0) return orderDiff;
-        return a.className.localeCompare(b.className);
+        return nameA.localeCompare(nameB);
       });
-  }, [allStructures, schoolId]);
+  }, [allStructures, schoolId, academicYear, availableClasses, classItems, matchesClass, resolveClassName]);
+
+  const unconfiguredClasses = useMemo(() => {
+    if (schoolStructures.length === 0) return [];
+    return availableClasses.filter(
+      (cls) =>
+        !schoolStructures.some((s) =>
+          matchesClass(s.className || s.classId, cls)
+        )
+    );
+  }, [availableClasses, schoolStructures, matchesClass]);
 
   const {
     register,
@@ -111,7 +128,6 @@ export default function FeeStructurePage() {
     resolver: zodResolver(feeSchema),
     defaultValues: {
       className: '',
-      academicYear: '2026-27',
     },
   });
 
@@ -128,23 +144,20 @@ export default function FeeStructurePage() {
     fetchStructures();
   }, [fetchStructures, schoolId]);
 
-  const openCreateForm = () => {
+  const openCreateForm = (preselectedClass = '') => {
     setEditingId(null);
     setFeeItems([{ name: '', amount: '' }]);
     reset({
-      className: '',
-      academicYear: '2026-27',
+      className: preselectedClass,
     });
     setIsAdding(true);
   };
 
   const handleEdit = (structure: FeeStructure) => {
     const matchedOption =
-      availableClasses.find(
-        (c) =>
-          normalizeClassKey(c) ===
-          normalizeClassKey(structure.className || structure.classId)
-      ) || structure.className;
+      availableClasses.find((c) =>
+        matchesClass(structure.className || structure.classId, c)
+      ) || resolveClassName(structure.className || structure.classId);
 
     setEditingId(structure.id);
     setFeeItems(
@@ -157,22 +170,22 @@ export default function FeeStructurePage() {
     );
     reset({
       className: matchedOption,
-      academicYear: structure.academicYear,
     });
     setIsAdding(true);
   };
 
   const handleDelete = (structure: FeeStructure) => {
+    const displayCls = resolveClassName(structure.className || structure.classId);
     if (
       confirm(
-        `Delete fee structure for ${structure.className} (AY ${structure.academicYear})?`
+        `Delete fee structure for ${displayCls} (AY ${structure.academicYear})?`
       )
     ) {
       deleteStructure(structure.id);
       if (selectedViewStructure?.id === structure.id) {
         setSelectedViewStructure(null);
       }
-      toast.success(`Fee structure for ${structure.className} deleted`);
+      toast.success(`Fee structure for ${displayCls} deleted`);
     }
   };
 
@@ -182,13 +195,16 @@ export default function FeeStructurePage() {
       return;
     }
 
-    const cleanYear = data.academicYear.trim();
+    const editingStructure = editingId
+      ? allStructures.find((s) => s.id === editingId)
+      : null;
+    const cleanYear = (editingStructure?.academicYear || academicYear).trim();
     const targetClassKey = normalizeClassKey(data.className);
 
     const duplicate = schoolStructures.find(
       (s) =>
         s.id !== editingId &&
-        normalizeClassKey(s.className || s.classId) === targetClassKey &&
+        matchesClass(s.className || s.classId, data.className) &&
         s.academicYear.trim().toLowerCase() === cleanYear.toLowerCase()
     );
 
@@ -268,7 +284,7 @@ export default function FeeStructurePage() {
           </p>
         </div>
         {!isAdding && !isSuperAdmin && (
-          <Button onClick={openCreateForm} className="gap-2 self-start sm:self-auto">
+          <Button onClick={() => openCreateForm()} className="gap-2 self-start sm:self-auto">
             <Plus className="h-4 w-4" /> Create New Structure
           </Button>
         )}
@@ -304,42 +320,25 @@ export default function FeeStructurePage() {
                   <h3 className="text-sm font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-2">
                     <BookOpen className="h-4 w-4" /> Basic Information
                   </h3>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div className="space-y-2">
-                      <label htmlFor="feeClassSelect" className="text-sm font-medium">
-                        Select Class *
-                      </label>
-                      <select
-                        id="feeClassSelect"
-                        {...register('className')}
-                        className="w-full h-10 px-3 rounded-md border border-input bg-background focus:ring-2 focus:ring-primary outline-none text-sm"
-                      >
-                        <option value="">Select Class</option>
-                        {availableClasses.map((cls) => (
-                          <option key={cls} value={cls}>
-                            {cls}
-                          </option>
-                        ))}
-                      </select>
-                      {errors.className && (
-                        <p className="text-xs text-destructive">{errors.className.message}</p>
-                      )}
-                    </div>
-                    <div className="space-y-2">
-                      <label htmlFor="feeAcademicYear" className="text-sm font-medium">
-                        Academic Year *
-                      </label>
-                      <Input
-                        id="feeAcademicYear"
-                        {...register('academicYear')}
-                        placeholder="e.g. 2026-27"
-                      />
-                      {errors.academicYear && (
-                        <p className="text-xs text-destructive">
-                          {errors.academicYear.message}
-                        </p>
-                      )}
-                    </div>
+                  <div className="space-y-2">
+                    <label htmlFor="feeClassSelect" className="text-sm font-medium">
+                      Select Class *
+                    </label>
+                    <select
+                      id="feeClassSelect"
+                      {...register('className')}
+                      className="w-full h-10 px-3 rounded-md border border-input bg-background focus:ring-2 focus:ring-primary outline-none text-sm"
+                    >
+                      <option value="">Select Class</option>
+                      {availableClasses.map((cls) => (
+                        <option key={cls} value={cls}>
+                          {formatClassLabel(cls)}
+                        </option>
+                      ))}
+                    </select>
+                    {errors.className && (
+                      <p className="text-xs text-destructive">{errors.className.message}</p>
+                    )}
                   </div>
                 </div>
 
@@ -488,7 +487,9 @@ export default function FeeStructurePage() {
                     </Button>
                   )}
                 </div>
-                <CardTitle className="text-2xl mt-2">{structure.className}</CardTitle>
+                <CardTitle className="text-2xl mt-2">
+                  {resolveClassName(structure.className || structure.classId)} ({structure.academicYear})
+                </CardTitle>
                 <CardDescription>Class Fee Particulars</CardDescription>
               </CardHeader>
               <CardContent className="space-y-4 flex-1">
@@ -529,12 +530,44 @@ export default function FeeStructurePage() {
               </CardContent>
             </Card>
           ))}
+          {unconfiguredClasses.map((cls) => (
+            <Card
+              key={`unconfigured-${cls}`}
+              className="border-dashed bg-muted/10 flex flex-col justify-between"
+            >
+              <CardHeader className="pb-3">
+                <Badge variant="outline" className="w-fit text-muted-foreground">
+                  Not Configured
+                </Badge>
+                <CardTitle className="text-2xl mt-2">{formatClassLabel(cls)}</CardTitle>
+                <CardDescription>
+                  No fee particulars defined for {formatClassLabel(cls)} yet
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="pt-2">
+                {!isSuperAdmin ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="w-full gap-2"
+                    onClick={() => openCreateForm(cls)}
+                  >
+                    <Plus className="h-4 w-4" /> Set Fee Structure
+                  </Button>
+                ) : (
+                  <p className="text-xs text-muted-foreground text-center py-2">
+                    Read-only view
+                  </p>
+                )}
+              </CardContent>
+            </Card>
+          ))}
           {schoolStructures.length === 0 && !isLoading && (
             <div className="col-span-full h-64 flex flex-col items-center justify-center border-2 border-dashed rounded-xl border-muted text-muted-foreground">
               <AlertCircle className="h-10 w-10 mb-4 opacity-20" />
               <p className="font-bold">No fee structures defined yet</p>
               {!isSuperAdmin && (
-                <Button variant="link" onClick={openCreateForm}>
+                <Button variant="link" onClick={() => openCreateForm()}>
                   Create your first structure
                 </Button>
               )}
@@ -556,7 +589,9 @@ export default function FeeStructurePage() {
                   Session {selectedViewStructure?.academicYear}
                 </Badge>
                 <DialogTitle className="text-3xl font-black">
-                  {selectedViewStructure?.className}
+                  {selectedViewStructure
+                    ? `${resolveClassName(selectedViewStructure.className || selectedViewStructure.classId)} (${selectedViewStructure.academicYear})`
+                    : ''}
                 </DialogTitle>
                 <DialogDescription className="text-primary-foreground/80 mt-1 font-medium italic">
                   Class-Wise Fee Particulars
@@ -617,7 +652,7 @@ export default function FeeStructurePage() {
                       <div>
                         <p className="font-bold text-sm tracking-tight">{cat.category}</p>
                         <p className="text-[10px] text-muted-foreground uppercase">
-                          {selectedViewStructure.className} Specification
+                          {resolveClassName(selectedViewStructure.className || selectedViewStructure.classId)} Specification
                         </p>
                       </div>
                     </div>

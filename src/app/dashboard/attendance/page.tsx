@@ -26,10 +26,13 @@ import {
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 import { useActiveTenant } from '@/hooks/useActiveTenant';
-import { matchesTenantScope } from '@/stores/school.store';
+import {
+  matchesTenantAndYearScope,
+  matchesTenantScope,
+} from '@/stores/school.store';
 import { StudentRecord, useStudentStore } from '@/stores/student.store';
-import { TEACHER_CLASS_OPTIONS, useTeacherStore } from '@/stores/teacher.store';
-import { useClassStore } from '@/stores/class.store';
+import { getTeacherClassForYear, useTeacherStore } from '@/stores/teacher.store';
+import { formatClassWithYear, useSchoolClasses } from '@/hooks/useSchoolClasses';
 import {
   SessionAttendanceStatus,
   useAttendanceStore,
@@ -84,10 +87,10 @@ interface StudentAttendanceSummary {
 }
 
 export default function OverallAttendancePage() {
-  const { schoolId, schoolName } = useActiveTenant();
+  const { schoolId, schoolName, academicYear } = useActiveTenant();
   const { students } = useStudentStore();
   const { allTeachers } = useTeacherStore();
-  const { allClasses } = useClassStore();
+  const { classNames: classList, matchesClass } = useSchoolClasses();
   const { records } = useAttendanceStore();
 
   const [selectedMonth, setSelectedMonth] = useState<string>(() =>
@@ -152,8 +155,8 @@ export default function OverallAttendancePage() {
   }, [fromDate, toDate]);
 
   const schoolStudents = useMemo(
-    () => students.filter((s) => matchesTenantScope(s, schoolId)),
-    [students, schoolId]
+    () => students.filter((s) => matchesTenantAndYearScope(s, schoolId, academicYear)),
+    [students, schoolId, academicYear]
   );
 
   const schoolTeachers = useMemo(
@@ -163,27 +166,12 @@ export default function OverallAttendancePage() {
 
   const schoolRecordsInRange = useMemo(() => {
     return records.filter((r) => {
-      if (!matchesTenantScope(r, schoolId)) return false;
+      if (!matchesTenantAndYearScope(r, schoolId, academicYear)) return false;
       if (effectiveRange.from && r.date < effectiveRange.from) return false;
       if (effectiveRange.to && r.date > effectiveRange.to) return false;
       return true;
     });
-  }, [records, schoolId, effectiveRange]);
-
-  // All available classes (Class 1..10 + any custom classes)
-  const classList = useMemo(() => {
-    const list: string[] = [...TEACHER_CLASS_OPTIONS];
-    const seen = new Set(list.map((c) => normalizeClassKey(c)));
-    const custom = allClasses.filter((c) => matchesTenantScope(c, schoolId));
-    for (const c of custom) {
-      const key = normalizeClassKey(c.name);
-      if (!seen.has(key)) {
-        seen.add(key);
-        list.push(c.name);
-      }
-    }
-    return list;
-  }, [allClasses, schoolId]);
+  }, [records, schoolId, academicYear, effectiveRange]);
 
   const classReports = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -192,7 +180,7 @@ export default function OverallAttendancePage() {
       .map((className) => {
         const key = normalizeClassKey(className);
         const classStudents = schoolStudents
-          .filter((s) => normalizeClassKey(s.class) === key)
+          .filter((s) => matchesClass(s.class, className))
           .sort((a, b) => {
             const rollA = Number.parseInt(a.rollNo || '', 10);
             const rollB = Number.parseInt(b.rollNo || '', 10);
@@ -202,8 +190,8 @@ export default function OverallAttendancePage() {
             return a.name.localeCompare(b.name);
           });
 
-        const teacher = schoolTeachers.find(
-          (t) => normalizeClassKey(t.assignedClass) === key
+        const teacher = schoolTeachers.find((t) =>
+          matchesClass(getTeacherClassForYear(t, academicYear), className)
         );
         const teacherName = teacher
           ? `${teacher.firstName} ${teacher.lastName}`.trim()
@@ -299,7 +287,7 @@ export default function OverallAttendancePage() {
           )
         );
       });
-  }, [classList, schoolStudents, schoolTeachers, schoolRecordsInRange, searchQuery]);
+  }, [classList, schoolStudents, schoolTeachers, schoolRecordsInRange, searchQuery, matchesClass, academicYear]);
 
   const overallStats = useMemo(() => {
     const present = classReports.reduce((sum, c) => sum + c.presentCount, 0);
@@ -588,7 +576,9 @@ export default function OverallAttendancePage() {
                       </div>
                       <div>
                         <div className="flex items-center gap-2">
-                          <p className="font-bold text-base">{cls.className}</p>
+                          <p className="font-bold text-base">
+                            {formatClassWithYear(cls.className, academicYear)}
+                          </p>
                           {isExpanded ? (
                             <ChevronDown className="w-4 h-4 text-muted-foreground" />
                           ) : (

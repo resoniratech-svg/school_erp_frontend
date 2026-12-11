@@ -12,6 +12,7 @@ import {
 import { cn } from '@/lib/utils';
 import { useAuthStore } from '@/stores/auth.store';
 import { useActiveTenant } from '@/hooks/useActiveTenant';
+import { useResolvedTeacherClass } from '@/hooks/useSchoolClasses';
 import { matchesTenantScope } from '@/stores/school.store';
 import { useFeedbackStore } from '@/stores/feedback.store';
 import { FeedbackCategory, FeedbackType } from '@/types/feedback.types';
@@ -28,19 +29,11 @@ const categoryLabels: Record<FeedbackCategory, string> = {
   other: 'Other',
 };
 
-function normalizeClassKey(value?: string | null): string {
-  const trimmed = (value || '').trim();
-  const match = trimmed.match(/^(?:class\s*)?(\d+)(?:\b|[-_\s]|$)/i);
-  return match ? `class-${match[1]}` : trimmed.toLowerCase();
-}
-
 export default function TeacherFeedbackPage() {
-  const { user } = useAuthStore();
   const { schoolId, schoolName } = useActiveTenant();
+  const { assignedClass, assignedClassWithYear, matchesClass } = useResolvedTeacherClass();
+  const assignedClassLabel = assignedClassWithYear || assignedClass;
   const { allFeedback } = useFeedbackStore();
-
-  const assignedClass = user?.assignedClass || '';
-  const teacherClassKey = normalizeClassKey(assignedClass);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState<FeedbackType | ''>('');
@@ -55,7 +48,7 @@ export default function TeacherFeedbackPage() {
           return false;
         }
         if (assignedClass && f.submittedBy.class) {
-          return normalizeClassKey(f.submittedBy.class) === teacherClassKey;
+          return matchesClass(f.submittedBy.class, assignedClass);
         }
         return !assignedClass;
       })
@@ -63,7 +56,7 @@ export default function TeacherFeedbackPage() {
         (a, b) =>
           new Date(b.submittedAt).getTime() - new Date(a.submittedAt).getTime()
       );
-  }, [allFeedback, schoolId, assignedClass, teacherClassKey]);
+  }, [allFeedback, schoolId, assignedClass, matchesClass]);
 
   const summary = useMemo(() => {
     return {
@@ -97,12 +90,12 @@ export default function TeacherFeedbackPage() {
             <h1 className="text-3xl font-bold tracking-tight">Parent Feedback</h1>
             {assignedClass && (
               <Badge variant="secondary" className="text-xs font-semibold">
-                {assignedClass}
+                {assignedClassLabel}
               </Badge>
             )}
           </div>
           <p className="text-muted-foreground mt-1">
-            View feedback submitted by parents for {assignedClass || 'your class'}
+            View feedback submitted by parents for {assignedClassLabel || 'your class'}
             {schoolName ? ` at ${schoolName}` : ''}.
           </p>
         </div>
@@ -198,7 +191,7 @@ export default function TeacherFeedbackPage() {
             <div>
               <CardTitle>Submitted Parent Feedback</CardTitle>
               <CardDescription>
-                Read-only view of feedback sent from the Parent Portal for {assignedClass || 'your class'}.
+                Read-only view of feedback sent from the Parent Portal for {assignedClassLabel || 'your class'}.
               </CardDescription>
             </div>
             <div className="flex flex-wrap items-center gap-3">
@@ -232,7 +225,7 @@ export default function TeacherFeedbackPage() {
               <MessageSquare className="w-12 h-12 mx-auto opacity-30 mb-3" />
               <p className="font-medium text-foreground">No parent feedback found</p>
               <p className="text-sm mt-1">
-                Feedback submitted by parents in {assignedClass || 'your class'} will appear here.
+                Feedback submitted by parents in {assignedClassLabel || 'your class'} will appear here.
               </p>
             </div>
           ) : (

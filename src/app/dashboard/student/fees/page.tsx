@@ -13,6 +13,7 @@ import {
 import { toast } from 'sonner';
 import { formatCurrency } from '@/lib/utils';
 import { useParentStudentData } from '@/hooks/useParentStudentData';
+import { formatClassWithYear } from '@/hooks/useSchoolClasses';
 import {
   computeFeeItemBalances,
   PaymentRecord,
@@ -64,6 +65,8 @@ export default function StudentFeesPage() {
     studentId,
     studentName,
     studentClass,
+    studentClassWithYear,
+    studentAcademicYear,
     rollNo,
     admissionNo,
     parentName,
@@ -198,7 +201,7 @@ export default function StudentFeesPage() {
             </h1>
             {studentClass && (
               <Badge variant="secondary" className="text-xs font-semibold">
-                {studentName} • {studentClass}
+                {studentName} • {studentClassWithYear}
                 {rollNo ? ` • Roll #${rollNo}` : ''}
                 {admissionNo ? ` • Adm: ${admissionNo}` : ''}
               </Badge>
@@ -276,10 +279,10 @@ export default function StudentFeesPage() {
           <CardHeader>
             <CardTitle className="text-lg flex items-center gap-2">
               <CreditCard className="w-5 h-5 text-primary" />
-              Fee Structure ({studentClass || 'Class'})
+              Fee Structure ({studentClassWithYear || 'Class'})
             </CardTitle>
             <CardDescription>
-              Configured fee items for {studentClass || 'your class'}
+              Configured fee items for {studentClassWithYear || 'your class'}
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -310,7 +313,7 @@ export default function StudentFeesPage() {
               </div>
             ) : feeData.structures.length === 0 ? (
               <p className="text-sm text-muted-foreground py-8 text-center border border-dashed rounded-lg">
-                No fee structure configured for {studentClass || 'this class'} yet.
+                No fee structure configured for {studentClassWithYear || 'this class'} yet.
               </p>
             ) : (
               <div className="space-y-3">
@@ -319,7 +322,10 @@ export default function StudentFeesPage() {
                     <div className="flex items-center justify-between">
                       <div>
                         <p className="font-semibold text-sm">
-                          {structure.className || studentClass || 'Class Fee'}
+                          {formatClassWithYear(
+                            structure.className || studentClass || 'Class Fee',
+                            structure.academicYear || studentAcademicYear
+                          )}
                         </p>
                         <p className="text-xs text-muted-foreground">
                           Academic Year: {structure.academicYear}
@@ -684,7 +690,12 @@ export default function StudentFeesPage() {
               <div>
                 <p className="text-xs text-gray-500 uppercase font-bold">Student</p>
                 <p className="font-bold">
-                  {selectedReceipt.student} ({selectedReceipt.class})
+                  {selectedReceipt.student} (
+                  {formatClassWithYear(
+                    selectedReceipt.class,
+                    selectedReceipt.academicYear || studentAcademicYear
+                  )}
+                  )
                 </p>
                 <p className="text-xs">Adm: {selectedReceipt.admissionNumber}</p>
               </div>

@@ -35,9 +35,15 @@ import {
   isValidPhoneInput,
 } from '@/components/ui/dob-input';
 import { useActiveTenant } from '@/hooks/useActiveTenant';
-import { matchesTenantScope, useSchoolStore } from '@/stores/school.store';
+import { useSchoolClasses } from '@/hooks/useSchoolClasses';
+import {
+  matchesAcademicYearScope,
+  matchesTenantAndYearScope,
+  matchesTenantScope,
+  useSchoolStore,
+} from '@/stores/school.store';
 import { StudentRecord, useStudentStore } from '@/stores/student.store';
-import { useTeacherStore, TEACHER_CLASS_OPTIONS } from '@/stores/teacher.store';
+import { getTeacherClassForYear, useTeacherStore } from '@/stores/teacher.store';
 import {
   SessionAttendanceStatus,
   useAttendanceStore,
@@ -60,19 +66,6 @@ import {
 import { cn } from '@/lib/utils';
 
 type ClassDetailTab = 'students' | 'attendance' | 'leaves';
-
-function normalizeClassNumber(value?: string | null): string | null {
-  if (!value) return null;
-  const trimmed = value.trim();
-  const match = trimmed.match(/^(?:class\s*)?(\d+)(?:\b|[-_\s]|$)/i);
-  return match ? match[1] : trimmed.toLowerCase();
-}
-
-function matchesClass(recordClass: string | undefined | null, targetClass: string): boolean {
-  const rec = normalizeClassNumber(recordClass);
-  const tgt = normalizeClassNumber(targetClass);
-  return !!rec && !!tgt && rec === tgt;
-}
 
 function SessionStatusBadge({ status }: { status?: SessionAttendanceStatus }) {
   if (status === 'PRESENT') {
@@ -100,7 +93,8 @@ function SessionStatusBadge({ status }: { status?: SessionAttendanceStatus }) {
 
 export default function ClassModulePage() {
   const isSuperAdmin = useIsSuperAdmin();
-  const { schoolId, schoolName } = useActiveTenant();
+  const { schoolId, schoolName, academicYear } = useActiveTenant();
+  const { classNames, matchesClass, formatClassLabel } = useSchoolClasses();
   const { schoolAdmins } = useSchoolStore();
   const { students: allStudents, addStudent, updateStudent } = useStudentStore();
   const { allTeachers } = useTeacherStore();
@@ -114,12 +108,16 @@ export default function ClassModulePage() {
     if (typeof window === 'undefined') return;
     const paramClass = new URLSearchParams(window.location.search).get('class');
     if (paramClass) {
-      const matched = TEACHER_CLASS_OPTIONS.find((cls) =>
-        matchesClass(paramClass, cls)
-      );
+      const matched = classNames.find((cls) => matchesClass(paramClass, cls));
       if (matched) setSelectedClass(matched);
     }
-  }, []);
+  }, [classNames, matchesClass]);
+
+  useEffect(() => {
+    if (selectedClass && !classNames.includes(selectedClass)) {
+      setSelectedClass('');
+    }
+  }, [selectedClass, classNames]);
   const [searchQuery, setSearchQuery] = useState('');
   const [attendanceDate, setAttendanceDate] = useState<string>(() =>
     format(new Date(), 'yyyy-MM-dd')
@@ -167,8 +165,11 @@ export default function ClassModulePage() {
   });
 
   const schoolStudents = useMemo(
-    () => allStudents.filter((s) => matchesTenantScope(s, schoolId)),
-    [allStudents, schoolId]
+    () =>
+      allStudents.filter((s) =>
+        matchesTenantAndYearScope(s, schoolId, academicYear)
+      ),
+    [allStudents, schoolId, academicYear]
   );
 
   const schoolTeachers = useMemo(
@@ -209,8 +210,12 @@ export default function ClassModulePage() {
 
   const selectedClassTeacher = useMemo(() => {
     if (!selectedClass) return null;
-    return schoolTeachers.find((t) => matchesClass(t.assignedClass, selectedClass)) || null;
-  }, [schoolTeachers, selectedClass]);
+    return (
+      schoolTeachers.find((t) =>
+        matchesClass(getTeacherClassForYear(t, academicYear), selectedClass)
+      ) || null
+    );
+  }, [schoolTeachers, selectedClass, matchesClass, academicYear]);
 
   // Class Attendance rows for selected calendar date
   const attendanceRows = useMemo(() => {
@@ -220,19 +225,21 @@ export default function ClassModulePage() {
           r.studentId === student.id &&
           r.date === attendanceDate &&
           r.session === 'MORNING' &&
-          (!schoolId || r.tenantId === schoolId)
+          (!schoolId || r.tenantId === schoolId) &&
+          matchesAcademicYearScope(r, academicYear)
       )?.status;
       const evening = attendanceRecords.find(
         (r) =>
           r.studentId === student.id &&
           r.date === attendanceDate &&
           r.session === 'EVENING' &&
-          (!schoolId || r.tenantId === schoolId)
+          (!schoolId || r.tenantId === schoolId) &&
+          matchesAcademicYearScope(r, academicYear)
       )?.status;
 
       return { student, morning, evening };
     });
-  }, [selectedClassStudents, attendanceRecords, attendanceDate, schoolId]);
+  }, [selectedClassStudents, attendanceRecords, attendanceDate, schoolId, academicYear]);
 
   const attendanceSummary = useMemo(() => {
     let morningPresent = 0;
@@ -265,6 +272,7 @@ export default function ClassModulePage() {
 
     return persistedStudentLeaves.filter((leave) => {
       if (schoolId && leave.tenantId && leave.tenantId !== schoolId) return false;
+      if (!matchesAcademicYearScope(leave, academicYear)) return false;
       const inClass =
         matchesClass(leave.className, selectedClass) ||
         (leave.studentId ? rosterIds.has(leave.studentId) : false);
@@ -306,7 +314,7 @@ export default function ClassModulePage() {
 
   const openAddModal = () => {
     setStudentForm({
-      targetClass: selectedClass || 'Class 1',
+      targetClass: selectedClass || classNames[0] || '',
       admissionNo: '',
       rollNo: '',
       name: '',
@@ -575,10 +583,11 @@ export default function ClassModulePage() {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-3xl font-bold tracking-tight">
-            Class{selectedClass ? ` — ${selectedClass}` : ''}
+            Add Student
+            {selectedClass ? ` — ${formatClassLabel(selectedClass)}` : ''}
           </h1>
           <p className="text-muted-foreground mt-1">
-            Select a class (Class 1 to Class 10) to view its students, Morning &amp; Evening
+            Select a class to view its students, Morning &amp; Evening
             attendance, and student leave requests
             {schoolName ? ` at ${schoolName}` : ''}.
           </p>
@@ -594,10 +603,10 @@ export default function ClassModulePage() {
             }}
             className="h-10 rounded-lg border border-input bg-background px-3 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-primary"
           >
-            <option value="">Select a Class (1–10)...</option>
-            {TEACHER_CLASS_OPTIONS.map((cls) => (
+            <option value="">Select a Class...</option>
+            {classNames.map((cls) => (
               <option key={cls} value={cls}>
-                {cls}
+                {formatClassLabel(cls)}
               </option>
             ))}
           </select>
@@ -611,45 +620,61 @@ export default function ClassModulePage() {
         </div>
       </div>
 
-      {/* Class 1–10 Selection Grid */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3">
-        {TEACHER_CLASS_OPTIONS.map((cls) => {
-          const count = schoolStudents.filter((s) => matchesClass(s.class, cls)).length;
-          const teacher = schoolTeachers.find((t) => matchesClass(t.assignedClass, cls));
-          const isSelected = selectedClass === cls;
+      {/* Class Selection Grid */}
+      {classNames.length === 0 ? (
+        <Card className="border-dashed bg-muted/10">
+          <CardContent className="py-10 text-center space-y-2">
+            <Layers className="w-10 h-10 text-muted-foreground/40 mx-auto" />
+            <p className="font-semibold">
+              No classes created yet for AY {academicYear}
+            </p>
+            <p className="text-sm text-muted-foreground">
+              Create classes in <strong>Academics → Classes</strong> first to add students.
+            </p>
+          </CardContent>
+        </Card>
+      ) : (
+        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3">
+          {classNames.map((cls) => {
+            const count = schoolStudents.filter((s) => matchesClass(s.class, cls)).length;
+            const teacher = schoolTeachers.find((t) =>
+              matchesClass(getTeacherClassForYear(t, academicYear), cls)
+            );
+            const isSelected = selectedClass === cls;
 
-          return (
-            <button
-              key={cls}
-              type="button"
-              onClick={() => {
-                setSelectedClass(cls);
-                setSearchQuery('');
-              }}
-              className={cn(
-                'text-left rounded-xl border p-4 transition-all hover:shadow-sm bg-card',
-                isSelected
-                  ? 'border-primary ring-2 ring-primary/30 bg-primary/5'
-                  : 'hover:border-primary/40'
-              )}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className={cn('font-bold text-base', isSelected && 'text-primary')}>
-                  {cls}
-                </span>
-                <Badge variant={isSelected ? 'default' : 'secondary'} className="text-xs">
-                  {count}
-                </Badge>
-              </div>
-              <p className="text-xs text-muted-foreground mt-2 truncate">
-                {teacher
-                  ? `Teacher: ${teacher.firstName} ${teacher.lastName}`.trim()
-                  : 'No class teacher'}
-              </p>
-            </button>
-          );
-        })}
-      </div>
+            return (
+              <button
+                key={cls}
+                type="button"
+                onClick={() => {
+                  setSelectedClass(cls);
+                  setSearchQuery('');
+                }}
+                className={cn(
+                  'text-left rounded-xl border p-4 transition-all hover:shadow-sm bg-card',
+                  isSelected
+                    ? 'border-primary ring-2 ring-primary/30 bg-primary/5'
+                    : 'hover:border-primary/40'
+                )}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className={cn('font-bold text-base', isSelected && 'text-primary')}>
+                    {formatClassLabel(cls)}
+                  </span>
+                  <Badge variant={isSelected ? 'default' : 'secondary'} className="text-xs">
+                    {count}
+                  </Badge>
+                </div>
+                <p className="text-xs text-muted-foreground mt-2 truncate">
+                  {teacher
+                    ? `Teacher: ${teacher.firstName} ${teacher.lastName}`.trim()
+                    : 'No class teacher'}
+                </p>
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {/* Selected Class Workspace: Students / Attendance / Leaves */}
       {!selectedClass ? (
@@ -671,7 +696,9 @@ export default function ClassModulePage() {
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
               <div>
                 <div className="flex flex-wrap items-center gap-2.5">
-                  <CardTitle className="text-xl">{selectedClass}</CardTitle>
+                  <CardTitle className="text-xl">
+                    {formatClassLabel(selectedClass)}
+                  </CardTitle>
                   <Badge variant="outline">
                     {classRoster.length} student
                     {classRoster.length === 1 ? '' : 's'}
@@ -1199,7 +1226,7 @@ export default function ClassModulePage() {
                   <div>
                     <p className="font-semibold text-base">{viewStudent.name}</p>
                     <p className="text-xs text-muted-foreground">
-                      {viewStudent.class}
+                      {formatClassLabel(viewStudent.class, viewStudent.academicYear)}
                       {schoolName ? ` • ${schoolName}` : ''}
                     </p>
                   </div>
@@ -1227,7 +1254,9 @@ export default function ClassModulePage() {
                 </div>
                 <div className="rounded-lg border p-3">
                   <p className="text-xs text-muted-foreground">Class</p>
-                  <p className="font-semibold mt-0.5">{viewStudent.class || '-'}</p>
+                  <p className="font-semibold mt-0.5">
+                    {formatClassLabel(viewStudent.class, viewStudent.academicYear) || '-'}
+                  </p>
                 </div>
                 <div className="rounded-lg border p-3">
                   <p className="text-xs text-muted-foreground">Parent Name</p>
@@ -1343,9 +1372,9 @@ export default function ClassModulePage() {
                   }
                   className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
                 >
-                  {TEACHER_CLASS_OPTIONS.map((cls) => (
+                  {classNames.map((cls) => (
                     <option key={cls} value={cls}>
-                      {cls}
+                      {formatClassLabel(cls)}
                     </option>
                   ))}
                 </select>
@@ -1549,9 +1578,9 @@ export default function ClassModulePage() {
                   }
                   className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
                 >
-                  {TEACHER_CLASS_OPTIONS.map((cls) => (
+                  {classNames.map((cls) => (
                     <option key={cls} value={cls}>
-                      {cls}
+                      {formatClassLabel(cls)}
                     </option>
                   ))}
                 </select>

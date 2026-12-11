@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { persist, createJSONStorage, StateStorage } from 'zustand/middleware';
+import { getActiveTenantScope } from '@/hooks/useActiveTenant';
 
 export interface GalleryImage {
   id: string;
@@ -10,6 +11,7 @@ export interface GalleryImage {
 export interface GalleryAlbum {
   id: string;
   tenantId?: string;
+  academicYear?: string;
   title: string;
   date: string;
   category: string;
@@ -161,9 +163,15 @@ export const useGalleryStore = create<GalleryState>()(
     (set) => ({
       albums: [],
       addAlbum: (album) =>
-        set((state) => ({
-          albums: [album, ...state.albums],
-        })),
+        set((state) => {
+          const { academicYear } = getActiveTenantScope();
+          return {
+            albums: [
+              { ...album, academicYear: album.academicYear || academicYear },
+              ...state.albums,
+            ],
+          };
+        }),
       deleteAlbum: (id) =>
         set((state) => ({
           albums: state.albums.filter((album) => album.id !== id),

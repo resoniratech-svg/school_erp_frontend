@@ -33,7 +33,6 @@ import {
   Send,
   Award,
   Image,
-  Layers,
 } from 'lucide-react';
 
 interface NavItem {
@@ -78,9 +77,9 @@ const navItems: NavItem[] = [
     roles: ['STUDENT', 'PARENT'],
   },
   {
-    label: 'Class',
+    label: 'Add Student',
     href: '/dashboard/classes',
-    icon: Layers,
+    icon: UserPlus,
     roles: ['SUPER_ADMIN', 'SCHOOL_ADMIN'],
     moduleKey: 'classes',
   },
@@ -206,13 +205,6 @@ const navItems: NavItem[] = [
     moduleKey: 'students',
   },
   {
-    label: 'My Leaves',
-    href: '/dashboard/teacher/leaves',
-    icon: FileText,
-    roles: ['TEACHER'],
-    moduleKey: 'teachers',
-  },
-  {
     label: 'Timetable',
     href: '/dashboard/teacher/timetable',
     icon: Clock,
@@ -220,9 +212,16 @@ const navItems: NavItem[] = [
     moduleKey: 'academics',
   },
   {
-    label: 'Examinations',
+    label: 'Schedule Examination',
     href: '/dashboard/teacher/examinations',
     icon: ClipboardList,
+    roles: ['TEACHER'],
+    moduleKey: 'examinations',
+  },
+  {
+    label: 'Enter Marks',
+    href: '/dashboard/teacher/enter-marks',
+    icon: Award,
     roles: ['TEACHER'],
     moduleKey: 'examinations',
   },

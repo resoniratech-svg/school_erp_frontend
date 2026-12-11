@@ -17,23 +17,21 @@ import {
 import { toast } from 'sonner';
 import { useAuthStore, useIsSuperAdmin } from '@/stores/auth.store';
 import { useActiveTenant } from '@/hooks/useActiveTenant';
-import { matchesTenantScope } from '@/stores/school.store';
+import { matchesTenantAndYearScope } from '@/stores/school.store';
 import {
   AnnouncementPriority,
   AnnouncementRecord,
   isAnnouncementVisibleToParents,
-  normalizeAnnouncementClassKey,
   useAnnouncementStore,
 } from '@/stores/announcement.store';
-import { TEACHER_CLASS_OPTIONS } from '@/stores/teacher.store';
-import { useClassStore } from '@/stores/class.store';
+import { formatClassWithYear, useSchoolClasses } from '@/hooks/useSchoolClasses';
 import { Badge } from '@/components/ui/badge';
 
 export default function AnnouncementsPage() {
   const { user } = useAuthStore();
   const isSuperAdmin = useIsSuperAdmin();
-  const { schoolId, schoolName } = useActiveTenant();
-  const { allClasses } = useClassStore();
+  const { schoolId, schoolName, academicYear } = useActiveTenant();
+  const { classNames: availableClasses, formatClassLabel } = useSchoolClasses();
   const { announcements: allAnnouncements, addAnnouncement, deleteAnnouncement } =
     useAnnouncementStore();
 
@@ -50,25 +48,11 @@ export default function AnnouncementsPage() {
     includeParents: true,
   });
 
-  const availableClasses = useMemo(() => {
-    const list: string[] = [...TEACHER_CLASS_OPTIONS];
-    const seen = new Set(list.map((c) => normalizeAnnouncementClassKey(c)));
-    const customClasses = allClasses.filter((c) => matchesTenantScope(c, schoolId));
-    for (const c of customClasses) {
-      const key = normalizeAnnouncementClassKey(c.name);
-      if (!seen.has(key)) {
-        seen.add(key);
-        list.push(c.name);
-      }
-    }
-    return list;
-  }, [allClasses, schoolId]);
-
   const schoolAnnouncements = useMemo(() => {
     return allAnnouncements
-      .filter((a) => matchesTenantScope(a, schoolId))
+      .filter((a) => matchesTenantAndYearScope(a, schoolId, academicYear))
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-  }, [allAnnouncements, schoolId]);
+  }, [allAnnouncements, schoolId, academicYear]);
 
   const filteredAnnouncements = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -185,7 +169,7 @@ export default function AnnouncementsPage() {
     const clsLabel =
       !item.targetClass || item.targetClass === 'ALL'
         ? 'All Classes'
-        : item.targetClass;
+        : formatClassWithYear(item.targetClass, item.academicYear || academicYear);
     const parentLabel = isAnnouncementVisibleToParents(item)
       ? 'With Parent Portal'
       : 'Without Parent Portal';
@@ -403,7 +387,7 @@ export default function AnnouncementsPage() {
                       <option value="ALL">All Classes</option>
                       {availableClasses.map((cls) => (
                         <option key={cls} value={cls}>
-                          {cls}
+                          {formatClassLabel(cls)}
                         </option>
                       ))}
                     </select>

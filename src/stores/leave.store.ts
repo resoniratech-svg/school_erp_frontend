@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
+import { getActiveTenantScope } from '@/hooks/useActiveTenant';
 import { CreateLeavePayload, Leave, LeaveRole } from '@/types/leave';
 import { leaveService } from '@/services/leave.service';
 import { toast } from 'sonner';
@@ -74,6 +75,8 @@ export const useLeaveStore = create<LeaveState>()(
       applyLeave: async (payload, role) => {
         set({ isSubmitting: true });
         try {
+          const { academicYear } = getActiveTenantScope();
+          const resolvedYear = payload.academicYear || academicYear;
           const now = new Date().toISOString();
 
           if (role === 'STUDENT') {
@@ -83,6 +86,7 @@ export const useLeaveStore = create<LeaveState>()(
               userName: payload.studentName || payload.userName || 'Student',
               role: 'STUDENT',
               tenantId: payload.tenantId,
+              academicYear: resolvedYear,
               studentId: payload.studentId,
               studentName: payload.studentName || payload.userName,
               rollNo: payload.rollNo,
@@ -112,6 +116,7 @@ export const useLeaveStore = create<LeaveState>()(
               userName: payload.userName || 'Teacher',
               role: 'TEACHER',
               tenantId: payload.tenantId,
+              academicYear: resolvedYear,
               className: payload.className,
               fromDate: payload.fromDate.toISOString(),
               toDate: payload.toDate.toISOString(),
@@ -281,7 +286,16 @@ export const useLeaveStore = create<LeaveState>()(
     }),
     {
       name: 'school-erp-leaves',
-      version: 2,
+      version: 3,
+      migrate: (persistedState: any, version: number) => {
+        if (version < 3) {
+          return {
+            persistedStudentLeaves: [],
+            persistedTeacherLeaves: [],
+          };
+        }
+        return persistedState;
+      },
       partialize: (state) => ({
         persistedStudentLeaves: state.persistedStudentLeaves,
         persistedTeacherLeaves: state.persistedTeacherLeaves,

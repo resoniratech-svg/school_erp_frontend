@@ -2,9 +2,16 @@ import { useMemo } from 'react';
 import { format, isValid, parseISO } from 'date-fns';
 import { useAuthStore } from '@/stores/auth.store';
 import { useActiveTenant } from '@/hooks/useActiveTenant';
-import { matchesTenantScope } from '@/stores/school.store';
+import { formatClassWithYear, useSchoolClasses } from '@/hooks/useSchoolClasses';
+import {
+  DEFAULT_ACADEMIC_YEAR,
+  matchesAcademicYearScope,
+  matchesTenantAndYearScope,
+  matchesTenantScope,
+  normalizeAcademicYear,
+} from '@/stores/school.store';
 import { useStudentStore } from '@/stores/student.store';
-import { useTeacherStore } from '@/stores/teacher.store';
+import { getTeacherClassForYear, useTeacherStore } from '@/stores/teacher.store';
 import {
   SessionAttendanceStatus,
   useAttendanceStore,
@@ -64,10 +71,22 @@ export function useParentStudentData() {
     return null;
   }, [students, user?.studentId, user?.email, schoolId]);
 
+  const studentAcademicYear =
+    normalizeAcademicYear(linkedStudent?.academicYear) || DEFAULT_ACADEMIC_YEAR;
+  const { matchesClass, resolveClassName } = useSchoolClasses(studentAcademicYear);
+
   const studentId = linkedStudent?.id || user?.studentId || '';
   const studentName =
     linkedStudent?.name || user?.studentName || user?.firstName || 'Student';
-  const studentClass = linkedStudent?.class || user?.assignedClass || '';
+  const rawStudentClass = linkedStudent?.class || user?.assignedClass || '';
+  const studentClass = useMemo(
+    () => resolveClassName(rawStudentClass),
+    [resolveClassName, rawStudentClass]
+  );
+  const studentClassWithYear = useMemo(
+    () => formatClassWithYear(studentClass, studentAcademicYear),
+    [studentClass, studentAcademicYear]
+  );
   const rollNo = linkedStudent?.rollNo || user?.rollNo || '';
   const admissionNo = linkedStudent?.admissionNo || '';
   const address = linkedStudent?.address || '';
@@ -90,14 +109,13 @@ export function useParentStudentData() {
   const classTeacher = useMemo(() => {
     if (!studentClass) return null;
     return (
-      allTeachers.find(
-        (t) =>
-          matchesTenantScope(t, schoolId) &&
-          t.assignedClass &&
-          normalizeClassKey(t.assignedClass) === classKey
-      ) || null
+      allTeachers.find((t) => {
+        if (!matchesTenantScope(t, schoolId)) return false;
+        const tClass = getTeacherClassForYear(t, studentAcademicYear);
+        return Boolean(tClass) && matchesClass(tClass, studentClass);
+      }) || null
     );
-  }, [allTeachers, schoolId, studentClass, classKey]);
+  }, [allTeachers, schoolId, studentAcademicYear, studentClass, matchesClass]);
 
   // Real Morning + Evening attendance rows grouped by date for this child
   const dailyAttendanceRows = useMemo<ChildDailyAttendanceRow[]>(() => {
@@ -183,9 +201,22 @@ export function useParentStudentData() {
   // Real Timetable for this child's class
   const liveTimetable = useMemo(() => {
     if (!schoolId || !studentClass) return null;
-    const expectedId = `${schoolId}::${normalizeTimetableClassKey(studentClass)}`;
-    return timetables.find((t) => t.id === expectedId) || null;
-  }, [timetables, schoolId, studentClass]);
+    const normCls = normalizeTimetableClassKey(studentClass);
+    const yearId = `${schoolId}::${studentAcademicYear}::${normCls}`;
+    const legacyId = `${schoolId}::${normCls}`;
+    return (
+      timetables.find((t) => t.id === yearId) ||
+      (studentAcademicYear === DEFAULT_ACADEMIC_YEAR
+        ? timetables.find((t) => t.id === legacyId)
+        : undefined) ||
+      timetables.find(
+        (t) =>
+          matchesTenantAndYearScope(t, schoolId, studentAcademicYear) &&
+          matchesClass(t.className, studentClass)
+      ) ||
+      null
+    );
+  }, [timetables, schoolId, studentAcademicYear, studentClass, matchesClass]);
 
   const todayName = useMemo(() => format(new Date(), 'EEEE'), []);
   const todayTimetableSlots = useMemo(() => {
@@ -214,28 +245,32 @@ export function useParentStudentData() {
   const classSubjects = useMemo(() => {
     return subjects.filter(
       (s) =>
-        matchesTenantScope(s, schoolId) &&
+        matchesTenantAndYearScope(s, schoolId, studentAcademicYear) &&
         (!studentClass ||
           s.classes.includes('ALL') ||
-          s.classes.some((c) => normalizeClassKey(c) === classKey))
+          s.classes.some((c) => matchesClass(c, studentClass)))
     );
-  }, [subjects, schoolId, studentClass, classKey]);
+  }, [subjects, schoolId, studentAcademicYear, studentClass, matchesClass]);
 
   // Real Homework for this child's class
   const classHomework = useMemo(() => {
     if (!studentClass) return [];
-    return homeworks.filter((hw) => normalizeClassKey(hw.class) === classKey);
-  }, [homeworks, studentClass, classKey]);
+    return homeworks.filter(
+      (hw) =>
+        matchesAcademicYearScope(hw, studentAcademicYear) &&
+        matchesClass(hw.class, studentClass)
+    );
+  }, [homeworks, studentAcademicYear, studentClass, matchesClass]);
 
   // Real Fee data for this child & class
   const feeData = useMemo(() => {
     const schoolStructures = allStructures.filter(
       (s) =>
-        matchesTenantScope(s, schoolId) &&
+        matchesTenantAndYearScope(s, schoolId, studentAcademicYear) &&
         (!s.className ||
           !studentClass ||
-          normalizeClassKey(s.className) === classKey ||
-          normalizeClassKey(s.classId) === classKey)
+          matchesClass(s.className, studentClass) ||
+          matchesClass(s.classId, studentClass))
     );
     const structureTotal = schoolStructures.reduce(
       (sum, s) => sum + (s.totalAmount || 0),
@@ -253,17 +288,19 @@ export function useParentStudentData() {
 
     const studentPayments = allPayments.filter(
       (p) =>
-        matchesTenantScope(p, schoolId) &&
+        matchesTenantAndYearScope(p, schoolId, studentAcademicYear) &&
         (p.studentId === studentId ||
           (admissionNo &&
             p.admissionNumber?.toLowerCase() === admissionNo.toLowerCase()) ||
           (p.student.toLowerCase() === studentName.toLowerCase() &&
-            (!p.class || normalizeClassKey(p.class) === classKey)))
+            (!p.class || matchesClass(p.class, studentClass))))
     );
 
     const matchedOverride =
       studentFeeOverrides.find(
-        (o) => o.studentId === studentId && matchesTenantScope(o, schoolId)
+        (o) =>
+          o.studentId === studentId &&
+          matchesTenantAndYearScope(o, schoolId, studentAcademicYear)
       ) || null;
 
     const totalPaymentsMade = studentPayments
@@ -297,6 +334,7 @@ export function useParentStudentData() {
     classKey,
     admissionNo,
     studentId,
+    studentAcademicYear,
     studentName,
   ]);
 
@@ -306,8 +344,10 @@ export function useParentStudentData() {
     schoolName,
     linkedStudent,
     studentId,
+    studentAcademicYear,
     studentName,
     studentClass,
+    studentClassWithYear,
     rollNo,
     admissionNo,
     address,

@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { useHomeworkStore } from '@/stores/homework.store';
 import { useAuthStore } from '@/stores/auth.store';
-import { TEACHER_CLASS_OPTIONS } from '@/stores/teacher.store';
+import { useResolvedTeacherClass } from '@/hooks/useSchoolClasses';
 import { BookOpen, Calendar, Plus, Trash2, Edit, Save, X, CheckCircle2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { format } from 'date-fns';
@@ -30,11 +30,13 @@ const HOMEWORK_TYPES = ['Homework', 'Classwork', 'Assignment', 'Project'] as con
 export default function TeacherHomeworkPage() {
     const { user } = useAuthStore();
     const { homeworks, addHomework, updateHomework, deleteHomework } = useHomeworkStore();
+    const { assignedClass, classNames: schoolClassNames, formatClassLabel } =
+    useResolvedTeacherClass();
     const [isAddingNew, setIsAddingNew] = useState(false);
     const [editingId, setEditingId] = useState<string | null>(null);
-    const availableClasses = user?.assignedClass
-        ? [user.assignedClass]
-        : [...TEACHER_CLASS_OPTIONS];
+    const availableClasses = assignedClass
+        ? [assignedClass]
+        : schoolClassNames;
 
     const [formData, setFormData] = useState({
         date: format(new Date(), 'yyyy-MM-dd'),
@@ -42,7 +44,7 @@ export default function TeacherHomeworkPage() {
         title: '',
         content: '',
         type: 'Homework' as typeof HOMEWORK_TYPES[number],
-        class: availableClasses[0],
+        class: availableClasses[0] || '',
         dueDate: '',
     });
 
@@ -168,7 +170,7 @@ export default function TeacherHomeworkPage() {
                                     required
                                 >
                                     {availableClasses.map(cls => (
-                                        <option key={cls} value={cls}>{cls}</option>
+                                        <option key={cls} value={cls}>{formatClassLabel(cls)}</option>
                                     ))}
                                 </select>
                             </div>
@@ -312,7 +314,7 @@ export default function TeacherHomeworkPage() {
                                                     {homework.type}
                                                 </span>
                                                 <span className="px-2 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wider bg-muted text-muted-foreground">
-                                                    {homework.class}
+                                                    {formatClassLabel(homework.class)}
                                                 </span>
                                             </div>
                                             <p className="text-sm font-bold text-foreground/70 mb-2">{homework.title}</p>

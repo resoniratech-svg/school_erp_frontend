@@ -8,7 +8,7 @@ import { persist, createJSONStorage } from 'zustand/middleware';
 import Cookies from 'js-cookie';
 import apiClient, { ApiResponse } from '@/lib/api';
 import { useSchoolStore } from '@/stores/school.store';
-import { useTeacherStore } from '@/stores/teacher.store';
+import { getTeacherPrimaryClassEntry, useTeacherStore } from '@/stores/teacher.store';
 import { useStudentStore } from '@/stores/student.store';
 
 // ===========================================
@@ -152,6 +152,13 @@ export const useAuthStore = create<AuthState & AuthActions>()(
               throw new Error(`${school.name} is currently inactive. Contact Super Admin.`);
             }
 
+            const primaryClassEntry = getTeacherPrimaryClassEntry(teacher);
+            if (primaryClassEntry?.academicYear) {
+              useSchoolStore
+                .getState()
+                .setSelectedAcademicYear(primaryClassEntry.academicYear, school.id);
+            }
+
             set({
               user: {
                 id: teacher.id,
@@ -160,7 +167,7 @@ export const useAuthStore = create<AuthState & AuthActions>()(
                 lastName: teacher.lastName,
                 role: 'TEACHER',
                 tenantId: school.id,
-                assignedClass: teacher.assignedClass || null,
+                assignedClass: primaryClassEntry?.className || teacher.assignedClass || null,
                 permissions: [],
                 isEmailVerified: true,
                 phone: teacher.phone,
@@ -209,6 +216,14 @@ export const useAuthStore = create<AuthState & AuthActions>()(
             const nameParts = rawParentName.trim().split(/\s+/);
             const firstName = nameParts[0] || 'Parent';
             const lastName = nameParts.slice(1).join(' ');
+
+            const studentYear =
+              studentForParent.academicYear || undefined;
+            if (studentYear) {
+              useSchoolStore
+                .getState()
+                .setSelectedAcademicYear(studentYear, school.id);
+            }
 
             set({
               user: {

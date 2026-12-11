@@ -1,9 +1,8 @@
 'use client';
 
-import { useState, useRef, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import {
   BookOpen,
-  MoreVertical,
   Plus,
   Beaker,
   Calculator,
@@ -16,16 +15,9 @@ import {
 import { toast } from 'sonner';
 import { useIsSuperAdmin } from '@/stores/auth.store';
 import { useActiveTenant } from '@/hooks/useActiveTenant';
-import { matchesTenantScope } from '@/stores/school.store';
-import { TEACHER_CLASS_OPTIONS } from '@/stores/teacher.store';
-import { useClassStore } from '@/stores/class.store';
+import { matchesTenantAndYearScope } from '@/stores/school.store';
+import { formatClassWithYear, useSchoolClasses } from '@/hooks/useSchoolClasses';
 import { SubjectRecord, useSubjectStore } from '@/stores/subject.store';
-
-function normalizeClassKey(value?: string | null): string {
-  const trimmed = (value || '').trim();
-  const match = trimmed.match(/^(?:class\s*)?(\d+)(?:\b|[-_\s]|$)/i);
-  return match ? `class-${match[1]}` : trimmed.toLowerCase();
-}
 
 function getSubjectIcon(iconKey?: SubjectRecord['iconKey']) {
   switch (iconKey) {
@@ -42,20 +34,26 @@ function getSubjectIcon(iconKey?: SubjectRecord['iconKey']) {
   }
 }
 
-function formatClassesSummary(classes: string[]): string {
+function formatClassesSummary(
+  classes: string[],
+  allClassNames?: string[],
+  academicYear?: string
+): string {
   if (!classes || classes.length === 0) return 'Unassigned';
   if (classes.includes('ALL')) return 'All Classes';
-  if (classes.length >= TEACHER_CLASS_OPTIONS.length) {
-    const allStd = TEACHER_CLASS_OPTIONS.every((c) => classes.includes(c));
-    if (allStd) return 'Class 1 – Class 10';
+  if (allClassNames && allClassNames.length > 0 && classes.length >= allClassNames.length) {
+    const allStd = allClassNames.every((c) => classes.includes(c));
+    if (allStd) return 'All Classes';
   }
-  return classes.join(', ');
+  return classes
+    .map((cls) => formatClassWithYear(cls, academicYear))
+    .join(', ');
 }
 
 export default function SubjectsPage() {
   const isSuperAdmin = useIsSuperAdmin();
-  const { schoolId, schoolName } = useActiveTenant();
-  const { allClasses } = useClassStore();
+  const { schoolId, schoolName, academicYear } = useActiveTenant();
+  const { classNames: availableClasses, matchesClass, formatClassLabel } = useSchoolClasses();
   const {
     subjects,
     ensureDefaultsForTenant,
@@ -68,80 +66,57 @@ export default function SubjectsPage() {
 
   useEffect(() => {
     if (schoolId) {
-      ensureDefaultsForTenant(schoolId);
+      ensureDefaultsForTenant(schoolId, academicYear);
     }
-  }, [schoolId, ensureDefaultsForTenant]);
-
-  // Available classes: Class 1..10 plus any custom classes created in Academic Classes
-  const availableClasses = useMemo(() => {
-    const list: string[] = [...TEACHER_CLASS_OPTIONS];
-    const seen = new Set(list.map((c) => normalizeClassKey(c)));
-    const customClasses = allClasses.filter((c) => matchesTenantScope(c, schoolId));
-    for (const c of customClasses) {
-      const key = normalizeClassKey(c.name);
-      if (!seen.has(key)) {
-        seen.add(key);
-        list.push(c.name);
-      }
-    }
-    return list;
-  }, [allClasses, schoolId]);
+  }, [schoolId, academicYear, ensureDefaultsForTenant]);
 
   const schoolSubjects = useMemo(
-    () => subjects.filter((s) => matchesTenantScope(s, schoolId)),
-    [subjects, schoolId]
+    () =>
+      subjects.filter((s) =>
+        matchesTenantAndYearScope(s, schoolId, academicYear)
+      ),
+    [subjects, schoolId, academicYear]
   );
 
   const filteredSubjects = useMemo(() => {
     if (selectedClass === 'all') return schoolSubjects;
-    const targetKey = normalizeClassKey(selectedClass);
     return schoolSubjects.filter(
       (sub) =>
         sub.classes.includes('ALL') ||
-        sub.classes.some((c) => normalizeClassKey(c) === targetKey)
+        sub.classes.some((c) => matchesClass(c, selectedClass))
     );
-  }, [schoolSubjects, selectedClass]);
+  }, [schoolSubjects, selectedClass, matchesClass]);
 
   const [showAddModal, setShowAddModal] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
-  const [activeDropdown, setActiveDropdown] = useState<string | null>(null);
   const [selectedSubject, setSelectedSubject] = useState<SubjectRecord | null>(null);
-  const dropdownRef = useRef<HTMLDivElement>(null);
+
+  const STANDARD_TYPES = ['Theory', 'Practical', 'Theory + Practical'] as const;
 
   const [newSubject, setNewSubject] = useState({
     className: '',
     name: '',
     code: '',
-    department: '',
     type: 'Theory',
+    customType: '',
   });
 
   const [editSubject, setEditSubject] = useState({
     className: '',
     name: '',
     code: '',
-    department: '',
     type: 'Theory',
+    customType: '',
   });
-
-  useEffect(() => {
-    const handleClickOutside = (event: MouseEvent) => {
-      if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
-        setActiveDropdown(null);
-      }
-    };
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, []);
 
   const openAddModal = () => {
     setNewSubject({
       className: selectedClass !== 'all' ? selectedClass : '',
       name: '',
       code: '',
-      department: '',
       type: 'Theory',
+      customType: '',
     });
     setShowAddModal(true);
   };
@@ -157,6 +132,15 @@ export default function SubjectsPage() {
       return;
     }
 
+    const resolvedType =
+      newSubject.type === 'Custom'
+        ? newSubject.customType.trim()
+        : newSubject.type;
+    if (!resolvedType) {
+      toast.error('Please enter a custom subject type.');
+      return;
+    }
+
     const assignedClasses =
       newSubject.className === 'ALL' ? ['ALL'] : [newSubject.className];
 
@@ -164,8 +148,8 @@ export default function SubjectsPage() {
       tenantId: schoolId,
       name: newSubject.name.trim(),
       code: newSubject.code.trim(),
-      department: newSubject.department.trim(),
-      type: newSubject.type,
+      department: '',
+      type: resolvedType,
       classes: assignedClasses,
       iconKey: 'book',
     });
@@ -173,7 +157,7 @@ export default function SubjectsPage() {
     setShowAddModal(false);
     toast.success(
       `Subject "${newSubject.name.trim()}" added for ${
-        newSubject.className === 'ALL' ? 'All Classes' : newSubject.className
+        newSubject.className === 'ALL' ? 'All Classes' : formatClassLabel(newSubject.className)
       }!`
     );
   };
@@ -183,14 +167,16 @@ export default function SubjectsPage() {
     const initialClass = subject.classes.includes('ALL')
       ? 'ALL'
       : subject.classes[0] || '';
+    const isStandardType = STANDARD_TYPES.includes(
+      subject.type as (typeof STANDARD_TYPES)[number]
+    );
     setEditSubject({
       className: initialClass,
       name: subject.name,
       code: subject.code,
-      department: subject.department,
-      type: subject.type,
+      type: isStandardType ? subject.type : 'Custom',
+      customType: isStandardType ? '' : subject.type,
     });
-    setActiveDropdown(null);
     setShowEditModal(true);
   };
 
@@ -202,11 +188,19 @@ export default function SubjectsPage() {
       return;
     }
 
+    const resolvedType =
+      editSubject.type === 'Custom'
+        ? editSubject.customType.trim()
+        : editSubject.type;
+    if (!resolvedType) {
+      toast.error('Please enter a custom subject type.');
+      return;
+    }
+
     updateSubject(selectedSubject.id, {
       name: editSubject.name.trim(),
       code: editSubject.code.trim(),
-      department: editSubject.department.trim(),
-      type: editSubject.type,
+      type: resolvedType,
       classes: editSubject.className === 'ALL' ? ['ALL'] : [editSubject.className],
     });
 
@@ -217,7 +211,6 @@ export default function SubjectsPage() {
 
   const handleDeleteClick = (subject: SubjectRecord) => {
     setSelectedSubject(subject);
-    setActiveDropdown(null);
     setShowDeleteConfirm(true);
   };
 
@@ -227,10 +220,6 @@ export default function SubjectsPage() {
     setShowDeleteConfirm(false);
     setSelectedSubject(null);
     toast.success('Subject deleted successfully!');
-  };
-
-  const toggleDropdown = (id: string) => {
-    setActiveDropdown(activeDropdown === id ? null : id);
   };
 
   return (
@@ -260,7 +249,7 @@ export default function SubjectsPage() {
               <option value="all">All Classes</option>
               {availableClasses.map((cls) => (
                 <option key={cls} value={cls}>
-                  {cls}
+                  {formatClassLabel(cls)}
                 </option>
               ))}
             </select>
@@ -274,7 +263,7 @@ export default function SubjectsPage() {
               <Plus className="w-4 h-4" />
               <span>
                 {selectedClass !== 'all'
-                  ? `Add Subject (${selectedClass})`
+                  ? `Add Subject (${formatClassLabel(selectedClass)})`
                   : 'Add Subject'}
               </span>
             </button>
@@ -318,7 +307,7 @@ export default function SubjectsPage() {
                   <option value="">Select class...</option>
                   {availableClasses.map((cls) => (
                     <option key={cls} value={cls}>
-                      {cls}
+                      {formatClassLabel(cls)}
                     </option>
                   ))}
                   <option value="ALL">All Classes</option>
@@ -360,23 +349,6 @@ export default function SubjectsPage() {
               </div>
 
               <div className="space-y-2">
-                <label htmlFor="addSubjectDept" className="text-sm font-medium">
-                  Department *
-                </label>
-                <input
-                  id="addSubjectDept"
-                  required
-                  type="text"
-                  value={newSubject.department}
-                  onChange={(e) =>
-                    setNewSubject({ ...newSubject, department: e.target.value })
-                  }
-                  placeholder="e.g. Humanities"
-                  className="w-full p-2 border rounded-md bg-background text-sm"
-                />
-              </div>
-
-              <div className="space-y-2">
                 <label htmlFor="addSubjectType" className="text-sm font-medium">
                   Type
                 </label>
@@ -391,7 +363,21 @@ export default function SubjectsPage() {
                   <option value="Theory">Theory</option>
                   <option value="Practical">Practical</option>
                   <option value="Theory + Practical">Theory + Practical</option>
+                  <option value="Custom">Custom</option>
                 </select>
+                {newSubject.type === 'Custom' && (
+                  <input
+                    required
+                    type="text"
+                    aria-label="Custom Subject Type"
+                    value={newSubject.customType}
+                    onChange={(e) =>
+                      setNewSubject({ ...newSubject, customType: e.target.value })
+                    }
+                    placeholder="Enter custom type (e.g. Lab, Activity, Oral)"
+                    className="w-full p-2 border rounded-md bg-background text-sm mt-2"
+                  />
+                )}
               </div>
 
               <div className="flex justify-end gap-2 pt-4">
@@ -445,7 +431,7 @@ export default function SubjectsPage() {
                   <option value="">Select class...</option>
                   {availableClasses.map((cls) => (
                     <option key={cls} value={cls}>
-                      {cls}
+                      {formatClassLabel(cls)}
                     </option>
                   ))}
                   <option value="ALL">All Classes</option>
@@ -487,23 +473,6 @@ export default function SubjectsPage() {
               </div>
 
               <div className="space-y-2">
-                <label htmlFor="editSubjectDept" className="text-sm font-medium">
-                  Department *
-                </label>
-                <input
-                  id="editSubjectDept"
-                  required
-                  type="text"
-                  value={editSubject.department}
-                  onChange={(e) =>
-                    setEditSubject({ ...editSubject, department: e.target.value })
-                  }
-                  placeholder="e.g. Humanities"
-                  className="w-full p-2 border rounded-md bg-background text-sm"
-                />
-              </div>
-
-              <div className="space-y-2">
                 <label htmlFor="editSubjectType" className="text-sm font-medium">
                   Type
                 </label>
@@ -518,7 +487,21 @@ export default function SubjectsPage() {
                   <option value="Theory">Theory</option>
                   <option value="Practical">Practical</option>
                   <option value="Theory + Practical">Theory + Practical</option>
+                  <option value="Custom">Custom</option>
                 </select>
+                {editSubject.type === 'Custom' && (
+                  <input
+                    required
+                    type="text"
+                    aria-label="Edit Custom Subject Type"
+                    value={editSubject.customType}
+                    onChange={(e) =>
+                      setEditSubject({ ...editSubject, customType: e.target.value })
+                    }
+                    placeholder="Enter custom type (e.g. Lab, Activity, Oral)"
+                    className="w-full p-2 border rounded-md bg-background text-sm mt-2"
+                  />
+                )}
               </div>
 
               <div className="flex justify-end gap-2 pt-4">
@@ -584,7 +567,6 @@ export default function SubjectsPage() {
                 <th className="px-6 py-4 text-left">Subject Name</th>
                 <th className="px-6 py-4 text-left">Class</th>
                 <th className="px-6 py-4 text-left">Code</th>
-                <th className="px-6 py-4 text-left">Department</th>
                 <th className="px-6 py-4 text-left">Type</th>
                 {!isSuperAdmin && <th className="px-6 py-4 text-right">Actions</th>}
               </tr>
@@ -593,11 +575,11 @@ export default function SubjectsPage() {
               {filteredSubjects.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={isSuperAdmin ? 5 : 6}
+                    colSpan={isSuperAdmin ? 4 : 5}
                     className="px-6 py-12 text-center text-muted-foreground"
                   >
                     No subjects found for{' '}
-                    {selectedClass === 'all' ? 'this school' : selectedClass}.
+                    {selectedClass === 'all' ? 'this school' : formatClassLabel(selectedClass)}.
                   </td>
                 </tr>
               ) : (
@@ -616,12 +598,11 @@ export default function SubjectsPage() {
                       <td className="px-6 py-4">
                         <span className="inline-flex px-2.5 py-0.5 rounded-full text-xs font-medium bg-muted text-foreground">
                           {selectedClass !== 'all' && !sub.classes.includes('ALL')
-                            ? selectedClass
-                            : formatClassesSummary(sub.classes)}
+                            ? formatClassLabel(selectedClass)
+                            : formatClassesSummary(sub.classes, availableClasses, academicYear)}
                         </span>
                       </td>
                       <td className="px-6 py-4 font-mono text-xs">{sub.code}</td>
-                      <td className="px-6 py-4">{sub.department}</td>
                       <td className="px-6 py-4">
                         <span
                           className={`inline-flex px-2 py-0.5 rounded text-xs font-medium ${
@@ -635,37 +616,25 @@ export default function SubjectsPage() {
                       </td>
                       {!isSuperAdmin && (
                         <td className="px-6 py-4 text-right">
-                          <div
-                            className="relative inline-block"
-                            ref={activeDropdown === sub.id ? dropdownRef : null}
-                          >
+                          <div className="inline-flex items-center justify-end gap-1">
                             <button
                               type="button"
-                              onClick={() => toggleDropdown(sub.id)}
-                              className="p-2 hover:bg-muted rounded-lg text-muted-foreground hover:text-primary"
+                              onClick={() => handleEditClick(sub)}
+                              className="p-2 hover:bg-muted rounded-lg text-muted-foreground hover:text-primary transition-colors"
+                              title="Edit Subject"
+                              aria-label={`Edit ${sub.name}`}
                             >
-                              <MoreVertical className="w-4 h-4" />
+                              <Edit2 className="w-4 h-4" />
                             </button>
-                            {activeDropdown === sub.id && (
-                              <div className="absolute right-0 mt-1 w-36 bg-background border rounded-lg shadow-lg z-10 py-1">
-                                <button
-                                  type="button"
-                                  onClick={() => handleEditClick(sub)}
-                                  className="w-full px-4 py-2 text-left text-sm hover:bg-muted flex items-center gap-2"
-                                >
-                                  <Edit2 className="w-4 h-4" />
-                                  Edit
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleDeleteClick(sub)}
-                                  className="w-full px-4 py-2 text-left text-sm hover:bg-muted flex items-center gap-2 text-red-600"
-                                >
-                                  <Trash2 className="w-4 h-4" />
-                                  Delete
-                                </button>
-                              </div>
-                            )}
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteClick(sub)}
+                              className="p-2 hover:bg-red-50 dark:hover:bg-red-900/20 rounded-lg text-muted-foreground hover:text-red-600 transition-colors"
+                              title="Delete Subject"
+                              aria-label={`Delete ${sub.name}`}
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
                           </div>
                         </td>
                       )}

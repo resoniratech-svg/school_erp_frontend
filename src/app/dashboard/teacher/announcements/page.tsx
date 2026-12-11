@@ -17,24 +17,23 @@ import {
 import { toast } from 'sonner';
 import { useAuthStore } from '@/stores/auth.store';
 import { useActiveTenant } from '@/hooks/useActiveTenant';
-import { matchesTenantScope } from '@/stores/school.store';
+import { formatClassWithYear, useResolvedTeacherClass } from '@/hooks/useSchoolClasses';
+import { matchesTenantAndYearScope } from '@/stores/school.store';
 import {
   AnnouncementPriority,
   AnnouncementRecord,
   isAnnouncementVisibleToParents,
-  normalizeAnnouncementClassKey,
   useAnnouncementStore,
 } from '@/stores/announcement.store';
 import { Badge } from '@/components/ui/badge';
 
 export default function TeacherAnnouncementsPage() {
   const { user } = useAuthStore();
-  const { schoolId, schoolName } = useActiveTenant();
+  const { schoolId, schoolName, academicYear } = useActiveTenant();
+  const { assignedClass, assignedClassWithYear, matchesClass } = useResolvedTeacherClass();
+  const assignedClassLabel = assignedClassWithYear || assignedClass;
   const { announcements: allAnnouncements, addAnnouncement, deleteAnnouncement } =
     useAnnouncementStore();
-
-  const assignedClass = user?.assignedClass || '';
-  const teacherClassKey = normalizeAnnouncementClassKey(assignedClass);
 
   const [showAddModal, setShowAddModal] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -51,22 +50,22 @@ export default function TeacherAnnouncementsPage() {
   const visibleAnnouncements = useMemo(() => {
     return allAnnouncements
       .filter((a) => {
-        if (!matchesTenantScope(a, schoolId)) return false;
+        if (!matchesTenantAndYearScope(a, schoolId, academicYear)) return false;
         if (a.authorId && a.authorId === user?.id) return true;
         if (a.authorRole === 'TEACHER') {
           return (
             Boolean(assignedClass) &&
-            normalizeAnnouncementClassKey(a.targetClass) === teacherClassKey
+            matchesClass(a.targetClass, assignedClass)
           );
         }
         if (!a.targetClass || a.targetClass === 'ALL') return true;
         return (
           Boolean(assignedClass) &&
-          normalizeAnnouncementClassKey(a.targetClass) === teacherClassKey
+          matchesClass(a.targetClass, assignedClass)
         );
       })
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-  }, [allAnnouncements, schoolId, user?.id, assignedClass, teacherClassKey]);
+  }, [allAnnouncements, schoolId, academicYear, user?.id, assignedClass, matchesClass]);
 
   const filteredAnnouncements = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -174,7 +173,7 @@ export default function TeacherAnnouncementsPage() {
     const clsLabel =
       !item.targetClass || item.targetClass === 'ALL'
         ? 'All Classes'
-        : item.targetClass;
+        : formatClassWithYear(item.targetClass, item.academicYear || academicYear);
     const parentLabel = isAnnouncementVisibleToParents(item)
       ? 'With Parent Portal'
       : 'Without Parent Portal';
@@ -190,12 +189,12 @@ export default function TeacherAnnouncementsPage() {
             <h1 className="text-3xl font-bold tracking-tight">Announcements</h1>
             {assignedClass && (
               <Badge variant="secondary" className="text-xs font-semibold">
-                {assignedClass}
+                {assignedClassLabel}
               </Badge>
             )}
           </div>
           <p className="text-muted-foreground mt-1">
-            Publish announcements for {assignedClass || 'your class'} parents and view school notices
+            Publish announcements for {assignedClassLabel || 'your class'} parents and view school notices
             {schoolName ? ` at ${schoolName}` : ''}.
           </p>
         </div>
@@ -341,7 +340,7 @@ export default function TeacherAnnouncementsPage() {
               <div>
                 <h2 className="text-xl font-bold">New Class Announcement</h2>
                 <p className="text-xs text-muted-foreground mt-0.5">
-                  Published exclusively to {assignedClass || 'your assigned class'} with Parent Portal
+                  Published exclusively to {assignedClassLabel || 'your assigned class'} with Parent Portal
                   access.
                 </p>
               </div>
@@ -360,7 +359,7 @@ export default function TeacherAnnouncementsPage() {
                   <span>Target Audience</span>
                 </div>
                 <Badge variant="secondary" className="text-xs font-semibold">
-                  {assignedClass || 'Assigned Class'} • With Parent Portal
+                  {assignedClassLabel || 'Assigned Class'} • With Parent Portal
                 </Badge>
               </div>
 

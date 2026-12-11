@@ -16,6 +16,7 @@ export interface Teacher {
   email: string;
   password?: string;
   assignedClass?: string;
+  assignedClassByYear?: Record<string, string>;
   phone: string;
   specialization: string; // e.g. "Mathematics", "Science"
   joinDate: string;

@@ -34,15 +34,15 @@ export const ALL_SCHOOL_MODULES: SchoolModuleDefinition[] = [
   },
   {
     key: 'classes',
-    label: 'Class',
-    description: 'Select a class (1–10) to view enrolled students and class teacher',
+    label: 'Add Student',
+    description: 'Select a class to view enrolled students, add students, and manage class teacher',
     routePrefixes: ['/dashboard/classes'],
   },
   {
     key: 'teachers',
     label: 'Teachers',
     description: 'Faculty directory, teacher attendance, and staff leaves',
-    routePrefixes: ['/dashboard/teachers', '/dashboard/leaves', '/dashboard/teacher/leaves'],
+    routePrefixes: ['/dashboard/teachers', '/dashboard/leaves'],
   },
   {
     key: 'assignments',
@@ -149,6 +149,31 @@ export interface SchoolAdminAccount {
   createdAt: string;
 }
 
+export type AcademicYearString = string;
+
+export const DEFAULT_ACADEMIC_YEAR = '2026-27';
+
+export const DEFAULT_ACADEMIC_YEAR_OPTIONS = [
+  '2025-26',
+  '2026-27',
+  '2027-28',
+  '2028-29',
+] as const;
+
+export function normalizeAcademicYear(value?: string | null): string {
+  const trimmed = (value || '').trim();
+  if (!trimmed) return '';
+  const fullRange = trimmed.match(/^(\d{4})\s*[-/]\s*(\d{4})$/);
+  if (fullRange) {
+    return `${fullRange[1]}-${fullRange[2].slice(-2)}`;
+  }
+  const shortRange = trimmed.match(/^(\d{4})\s*[-/]\s*(\d{2})$/);
+  if (shortRange) {
+    return `${shortRange[1]}-${shortRange[2]}`;
+  }
+  return trimmed;
+}
+
 export interface CreateSchoolInput {
   name: string;
   code: string;
@@ -176,6 +201,8 @@ interface SchoolState {
   schools: School[];
   schoolAdmins: SchoolAdminAccount[];
   selectedSchoolId: string | null;
+  selectedAcademicYearByTenant: Record<string, string>;
+  customAcademicYearsByTenant: Record<string, string[]>;
 
   // School actions
   addSchool: (input: CreateSchoolInput, enabledModules?: SchoolModuleKey[]) => School;
@@ -194,8 +221,10 @@ interface SchoolState {
   resetSchoolAdminPassword: (id: string, newPassword: string) => void;
   deleteSchoolAdmin: (id: string) => void;
 
-  // Scope selection for Super Admin
+  // Scope selection for Super Admin & Academic Year
   selectSchool: (schoolId: string | null) => void;
+  setSelectedAcademicYear: (year: string, schoolId?: string | null) => void;
+  registerAcademicYear: (year: string, schoolId?: string | null) => void;
 
   // Auth helper
   authenticateSchoolAdmin: (email: string, password: string) => {
@@ -214,6 +243,8 @@ export const useSchoolStore = create<SchoolState>()(
       schools: INITIAL_SCHOOLS,
       schoolAdmins: INITIAL_SCHOOL_ADMINS,
       selectedSchoolId: null,
+      selectedAcademicYearByTenant: {},
+      customAcademicYearsByTenant: {},
 
       addSchool: (input, enabledModules = DEFAULT_ENABLED_MODULES) => {
         const cleanCode = input.code.trim().toUpperCase();
@@ -381,6 +412,44 @@ export const useSchoolStore = create<SchoolState>()(
         set({ selectedSchoolId: schoolId });
       },
 
+      setSelectedAcademicYear: (year, schoolId) => {
+        const cleanYear = normalizeAcademicYear(year);
+        if (!cleanYear) return;
+        const scopeKey = schoolId || 'global';
+        set((state) => {
+          const prevCustom = state.customAcademicYearsByTenant[scopeKey] || [];
+          const nextCustom = prevCustom.includes(cleanYear)
+            ? prevCustom
+            : [...prevCustom, cleanYear];
+          return {
+            selectedAcademicYearByTenant: {
+              ...state.selectedAcademicYearByTenant,
+              [scopeKey]: cleanYear,
+            },
+            customAcademicYearsByTenant: {
+              ...state.customAcademicYearsByTenant,
+              [scopeKey]: nextCustom,
+            },
+          };
+        });
+      },
+
+      registerAcademicYear: (year, schoolId) => {
+        const cleanYear = normalizeAcademicYear(year);
+        if (!cleanYear) return;
+        const scopeKey = schoolId || 'global';
+        set((state) => {
+          const prevCustom = state.customAcademicYearsByTenant[scopeKey] || [];
+          if (prevCustom.includes(cleanYear)) return state;
+          return {
+            customAcademicYearsByTenant: {
+              ...state.customAcademicYearsByTenant,
+              [scopeKey]: [...prevCustom, cleanYear],
+            },
+          };
+        });
+      },
+
       authenticateSchoolAdmin: (email, password) => {
         const normalizedEmail = email.trim().toLowerCase();
         const account = get().schoolAdmins.find(
@@ -462,6 +531,10 @@ export const useSchoolStore = create<SchoolState>()(
           ...persistedState,
           schools,
           schoolAdmins,
+          selectedAcademicYearByTenant:
+            persistedState.selectedAcademicYearByTenant || {},
+          customAcademicYearsByTenant:
+            persistedState.customAcademicYearsByTenant || {},
           selectedSchoolId: validSchoolIds.has(persistedState.selectedSchoolId)
             ? persistedState.selectedSchoolId
             : null,
@@ -482,6 +555,28 @@ export function matchesTenantScope<T extends { tenantId?: string }>(
 ): boolean {
   if (!schoolId) return true;
   return item.tenantId === schoolId;
+}
+
+/**
+ * Helper to filter records by active academicYear (legacy records without academicYear belong to DEFAULT_ACADEMIC_YEAR).
+ */
+export function matchesAcademicYearScope(
+  item: { academicYear?: string | null } | null | undefined,
+  academicYear?: string | null
+): boolean {
+  const target = normalizeAcademicYear(academicYear);
+  if (!target) return true;
+  const recordYear = normalizeAcademicYear(item?.academicYear) || DEFAULT_ACADEMIC_YEAR;
+  return recordYear === target;
+}
+
+export function matchesTenantAndYearScope<
+  T extends { tenantId?: string; academicYear?: string | null },
+>(item: T, schoolId: string | null, academicYear?: string | null): boolean {
+  return (
+    matchesTenantScope(item, schoolId) &&
+    matchesAcademicYearScope(item, academicYear)
+  );
 }
 
 /**

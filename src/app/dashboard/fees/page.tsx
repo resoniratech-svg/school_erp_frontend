@@ -22,6 +22,7 @@ import Link from 'next/link';
 import { toast } from 'sonner';
 import { useIsSuperAdmin } from '@/stores/auth.store';
 import { useActiveTenant } from '@/hooks/useActiveTenant';
+import { useSchoolClasses } from '@/hooks/useSchoolClasses';
 import {
     Dialog,
     DialogContent,
@@ -36,7 +37,8 @@ export default function FeesDashboard() {
     const [showTransactions, setShowTransactions] = useState(false);
     const [activeDetail, setActiveDetail] = useState<'receivable' | 'collected' | 'outstanding' | 'students' | null>(null);
     const isSuperAdmin = useIsSuperAdmin();
-    const { schoolId } = useActiveTenant();
+    const { schoolId, academicYear } = useActiveTenant();
+    const { resolveClassName, formatClassLabel } = useSchoolClasses();
 
     useEffect(() => {
         fetchSummaries();
@@ -183,7 +185,7 @@ export default function FeesDashboard() {
                             {summaries.map((s) => (
                                 <div key={s.classId} className="p-6 hover:bg-muted/30 transition-colors flex items-center justify-between">
                                     <div className="space-y-1">
-                                        <h3 className="text-lg font-bold">{s.className}</h3>
+                                        <h3 className="text-lg font-bold">{formatClassLabel(resolveClassName(s.className))}</h3>
                                         <div className="flex gap-4 text-xs font-medium text-muted-foreground">
                                             <span>S: {s.totalStudents}</span>
                                             <span className="text-green-600 font-bold">P: {s.collectedCount}</span>
@@ -272,7 +274,7 @@ export default function FeesDashboard() {
                                             <td className="px-6 py-4">
                                                 <p className="font-bold">{txn.student}</p>
                                                 <div className="flex items-center gap-2">
-                                                    <span className="text-[10px] text-muted-foreground uppercase">{txn.class}</span>
+                                                    <span className="text-[10px] text-muted-foreground uppercase">{formatClassLabel(resolveClassName(txn.class))}</span>
                                                     <span className="text-[10px] font-mono text-primary font-bold">{txn.admissionNumber}</span>
                                                 </div>
                                             </td>
@@ -347,7 +349,7 @@ export default function FeesDashboard() {
                             <TableBody>
                                 {summaries.map((s) => (
                                     <TableRow key={s.classId} className="hover:bg-muted/30 transition-colors">
-                                        <TableCell className="px-8 py-4 font-bold">{s.className}</TableCell>
+                                        <TableCell className="px-8 py-4 font-bold">{formatClassLabel(resolveClassName(s.className))}</TableCell>
                                         <TableCell className="text-right font-medium">
                                             {activeDetail === 'students' ? s.totalStudents : `₹${s.totalAmount.toLocaleString()}`}
                                         </TableCell>

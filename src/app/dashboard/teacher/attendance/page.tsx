@@ -20,7 +20,8 @@ import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 import { useAuthStore } from '@/stores/auth.store';
 import { useActiveTenant } from '@/hooks/useActiveTenant';
-import { matchesTenantScope } from '@/stores/school.store';
+import { useResolvedTeacherClass } from '@/hooks/useSchoolClasses';
+import { matchesTenantAndYearScope } from '@/stores/school.store';
 import { useStudentStore } from '@/stores/student.store';
 import {
   AttendanceSession,
@@ -31,20 +32,12 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 
-function normalizeClassNumber(value?: string | null): string {
-  const trimmed = (value || '').trim();
-  const match = trimmed.match(/^(?:class\s*)?(\d+)(?:\b|[-_\s]|$)/i);
-  return match ? match[1] : trimmed.toLowerCase();
-}
-
 export default function TeacherAttendancePage() {
   const { user } = useAuthStore();
-  const { schoolId, schoolName } = useActiveTenant();
+  const { schoolId, schoolName, academicYear } = useActiveTenant();
+  const { assignedClass, assignedClassWithYear, matchesClass } = useResolvedTeacherClass();
   const { students } = useStudentStore();
   const { records, saveSessionAttendance } = useAttendanceStore();
-
-  const assignedClass = user?.assignedClass || '';
-  const targetClassKey = useMemo(() => normalizeClassNumber(assignedClass), [assignedClass]);
 
   const [selectedDate, setSelectedDate] = useState<string>(() =>
     format(new Date(), 'yyyy-MM-dd')
@@ -67,8 +60,8 @@ export default function TeacherAttendancePage() {
     return students
       .filter(
         (s) =>
-          matchesTenantScope(s, schoolId) &&
-          normalizeClassNumber(s.class) === targetClassKey
+          matchesTenantAndYearScope(s, schoolId, academicYear) &&
+          matchesClass(s.class, assignedClass)
       )
       .sort((a, b) => {
         const rollA = Number.parseInt(a.rollNo || '', 10);
@@ -78,7 +71,7 @@ export default function TeacherAttendancePage() {
         }
         return a.name.localeCompare(b.name);
       });
-  }, [students, schoolId, assignedClass, targetClassKey]);
+  }, [students, schoolId, academicYear, assignedClass, matchesClass]);
 
   const filteredStudents = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -223,13 +216,13 @@ export default function TeacherAttendancePage() {
             <h1 className="text-2xl font-bold tracking-tight">Students Attendance</h1>
             {assignedClass && (
               <Badge variant="secondary" className="text-xs font-semibold">
-                {assignedClass}
+                {assignedClassWithYear || assignedClass}
               </Badge>
             )}
           </div>
           <p className="text-sm text-muted-foreground mt-1">
             Take separate Morning and Evening attendance (Present / Absent) for{' '}
-            {assignedClass || 'your class'}
+            {assignedClassWithYear || assignedClass || 'your class'}
             {schoolName ? ` in ${schoolName}` : ''}.
           </p>
         </div>

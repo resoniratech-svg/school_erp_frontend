@@ -3,6 +3,7 @@
 import { useMemo, useState } from 'react';
 import { useLeaveStore } from '@/stores/leave.store';
 import { useAuthStore } from '@/stores/auth.store';
+import { useResolvedTeacherClass } from '@/hooks/useSchoolClasses';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -23,7 +24,7 @@ export default function TeacherLeavePage() {
   const teacherName =
     `${user?.firstName || ''} ${user?.lastName || ''}`.trim() || 'Teacher';
   const schoolId = user?.tenantId || undefined;
-  const assignedClass = user?.assignedClass || '';
+  const { assignedClass } = useResolvedTeacherClass();
 
   const visibleLeaves = useMemo(() => {
     return persistedTeacherLeaves.filter((leave) => {

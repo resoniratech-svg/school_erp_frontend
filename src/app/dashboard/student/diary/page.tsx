@@ -4,32 +4,34 @@ import { useMemo, useState } from 'react';
 import { format } from 'date-fns';
 import { BookOpen, Calendar, CheckCircle2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import {
-  normalizeClassKey,
-  useParentStudentData,
-} from '@/hooks/useParentStudentData';
+import { matchesAcademicYearScope } from '@/stores/school.store';
+import { useParentStudentData } from '@/hooks/useParentStudentData';
+import { useSchoolClasses } from '@/hooks/useSchoolClasses';
 import { useHomeworkStore } from '@/stores/homework.store';
 import { Badge } from '@/components/ui/badge';
 
 export default function StudentDiaryPage() {
   const {
     schoolName,
+    studentAcademicYear,
     studentName,
     studentClass,
+    studentClassWithYear,
     rollNo,
     classSubjects,
   } = useParentStudentData();
+  const { matchesClass } = useSchoolClasses(studentAcademicYear);
   const { homeworks } = useHomeworkStore();
   const [selectedDate, setSelectedDate] = useState(
     format(new Date(), 'yyyy-MM-dd')
   );
 
   const diaryEntries = useMemo(() => {
-    const targetKey = normalizeClassKey(studentClass);
     const matchingHomework = homeworks.filter(
       (hw) =>
         hw.date === selectedDate &&
-        (!studentClass || normalizeClassKey(hw.class) === targetKey)
+        matchesAcademicYearScope(hw, studentAcademicYear) &&
+        (!studentClass || matchesClass(hw.class, studentClass))
     );
 
     if (matchingHomework.length > 0) {
@@ -37,7 +39,7 @@ export default function StudentDiaryPage() {
     }
 
     return [];
-  }, [homeworks, selectedDate, studentClass]);
+  }, [homeworks, selectedDate, studentAcademicYear, studentClass, matchesClass]);
 
   return (
     <div className="space-y-6 max-w-5xl mx-auto">
@@ -49,13 +51,13 @@ export default function StudentDiaryPage() {
             </h1>
             {studentClass && (
               <Badge variant="secondary" className="text-xs font-semibold">
-                {studentName} • {studentClass}
+                {studentName} • {studentClassWithYear}
                 {rollNo ? ` • Roll #${rollNo}` : ''}
               </Badge>
             )}
           </div>
           <p className="text-muted-foreground mt-1">
-            Homework and class updates for {studentClass || 'your class'}
+            Homework and class updates for {studentClassWithYear || 'your class'}
             {schoolName ? ` at ${schoolName}` : ''}.
           </p>
         </div>
@@ -79,7 +81,7 @@ export default function StudentDiaryPage() {
           <CheckCircle2 className="w-10 h-10 text-muted-foreground/40 mx-auto" />
           <div>
             <p className="font-semibold">
-              No homework posted for {studentClass || 'this class'} on{' '}
+              No homework posted for {studentClassWithYear || 'this class'} on{' '}
               {format(new Date(selectedDate), 'dd MMM yyyy')}
             </p>
             <p className="text-sm text-muted-foreground mt-1">
